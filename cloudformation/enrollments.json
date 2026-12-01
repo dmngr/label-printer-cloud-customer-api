@@ -1,0 +1,40 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Short-lived verified installation offers and tenant-scoped browser enrollment requests.",
+  "Resources": {
+    "Enrollments": {
+      "Type": "AWS::DynamoDB::Table",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "TableName": "DMLabelPrinterCloudEnrollments",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "PartitionKey",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "InstallationId",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "PartitionKey",
+            "KeyType": "HASH"
+          },
+          {
+            "AttributeName": "InstallationId",
+            "KeyType": "RANGE"
+          }
+        ],
+        "StreamSpecification": { "StreamViewType": "KEYS_ONLY" },
+        "TimeToLiveSpecification": {
+          "AttributeName": "ExpiresAt",
+          "Enabled": true
+        }
+      }
+    }
+  }
+}
