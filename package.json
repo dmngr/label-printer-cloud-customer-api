@@ -81,5 +81,8 @@
         "repo_version": "1.0.2"
       }
     }
+  },
+  "dependencies": {
+    "jose": "6.3.0"
   }
 }

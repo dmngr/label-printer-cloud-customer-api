@@ -2,6 +2,43 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadWorkforceEnrollment",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "TECH#*",
+            "OFFER#*",
+            "CONSENT#*"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        }
+      }
+    },
+    {
+      "Sid": "LinkWorkforceAssignment",
+      "Effect": "Allow",
+      "Action": "dynamodb:PutItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "TECH#*"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        },
+        "StringEquals": {
+          "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+      }
+    },
+    {
       "Sid": "ListEnrollmentState",
       "Effect": "Allow",
       "Action": "dynamodb:Query",
@@ -31,7 +68,8 @@
         "ForAllValues:StringLike": {
           "dynamodb:LeadingKeys": [
             "OFFER#*",
-            "CONSENT#*"
+            "CONSENT#*",
+            "TECH#*"
           ]
         },
         "Null": {

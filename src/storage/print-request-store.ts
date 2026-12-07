@@ -35,18 +35,32 @@ export interface PrintRequestReceipt {
 }
 export class PrintRequestStore {
   constructor(private readonly options: CustomerApiOptions) {}
+  private receiptKey(group: string, id: string) {
+    return "PrintRequestV1:" + createHash("sha256").update(group + "\n" + id).digest("hex");
+  }
+  async commissioningReceipt(group: string, id: string, deviceCode: string): Promise<PrintRequestReceipt | undefined> {
+    const { sdk, client } = aws();
+    const response = await client.send(new sdk.GetItemCommand({
+      TableName: this.options.countersTableName,
+      Key: { CounterName: { S: this.receiptKey(group, id) } },
+      ConsistentRead: true,
+    }));
+    if (!response.Item) return undefined;
+    const receipt = JSON.parse(response.Item.ResponseJson.S!) as PrintRequestReceipt;
+    if (receipt.printRequestId !== id || receipt.deviceCode !== deviceCode || !Number.isSafeInteger(receipt.id)) {
+      throw new Error("Stored print receipt mismatch");
+    }
+    return receipt;
+  }
   async submit(
     device: DeviceRecord,
     request: SharedPrintRequest,
     allocate: () => Promise<number>,
     requestedBy: string,
+    authorizeCommit?: () => object[],
   ): Promise<PrintRequestReceipt> {
     if (request.deviceCode !== device.deviceCode) throw new PrintRequestError(409, "print_request_destination_conflict");
-    const name =
-      "PrintRequestV1:" +
-      createHash("sha256")
-        .update(device.storeId + "\n" + request.printRequestId)
-        .digest("hex");
+    const name = this.receiptKey(device.storeId, request.printRequestId);
     const fingerprint = printIntentFingerprint(request);
     const { sdk, client } = aws();
     const read = async (): Promise<PrintRequestReceipt | undefined> => {
@@ -104,12 +118,19 @@ export class PrintRequestStore {
             },
             { Put: { TableName: this.options.deviceCommandsTableName, Item: prepared.command, ConditionExpression: "attribute_not_exists(Id)" } },
             ...prepared.extra,
+            ...(authorizeCommit?.() ?? []),
           ],
         }),
       );
     } catch (error) {
       const committed = await read();
       if (committed) return committed;
+      const cancellation = error as {name?:string;CancellationReasons?: {Code?:string}[]};
+      if (authorizeCommit && cancellation.name === "TransactionCanceledException" &&
+          cancellation.CancellationReasons?.some(reason => reason.Code === "ConditionalCheckFailed") &&
+          cancellation.CancellationReasons.every(reason => !reason.Code || ["None","ConditionalCheckFailed"].includes(reason.Code))) {
+        throw new PrintRequestError(409,"commissioning_target_or_access_changed");
+      }
       throw error;
     }
     return receipt;

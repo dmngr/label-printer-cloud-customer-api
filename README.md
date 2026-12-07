@@ -190,7 +190,33 @@ live offer. A repeated request preserves the first consent. Changed, withdrawn
 and expired offers return HTTP 409. A successful response means the request was
 recorded. Only a sync from the actual installation confirms activation.
 
-The table template is `cloudformation/enrollments.json`. The browser API may
-condition-check verified offers and write only the consent partition. Leave the
+The table template is `cloudformation/enrollments.json`. The browser API can check verified offers and write consent. The workforce assignment is managed separately through the technician API. Leave the
 feature disabled until the verification, issuance and native pickup services
 have been tested together in the target environment.
+
+## Technician sign-in and store enrollment
+
+Use the [technician CLI guide](docs/technician-cli.md) for corporate sign-in, store assignments, background enrollment, and the commissioning print.
+
+## Connect with an existing group credential
+
+Use Node.js 24 and the technician's own Label Ninja Cloud group credential from
+the organization's configured credential provider. Pipe its value into the command
+on standard input. Interactive entry and credentials in command-line arguments
+are unsupported. The credential must already authorize the group in Label Ninja.
+The command uses the same API and private device issuer as **Connect** in the web app.
+
+    node scripts/connect-installation.mjs --group GROUP --store STORE --server SERVER --hostname HOST --installation UUID
+
+Take the installation UUID from the verified managed installation receipt. A
+preview reports the selected current offer. Add `--apply` to submit that offer
+once. After a timeout, run the preview to reconcile the same installation.
+`requested` is acceptance. `registered` and `online` refer to the device seen
+by the customer API. Check the reported printer and timestamp before printing.
+The command has no print operation.
+
+For Crats Aristotelous use group `crats`, store `193624`, server
+`kds-crats-aristot-kds2-193624` and host `crats-aristot-kds2`. Verify
+`OCBP-401DT` after the first authenticated sync, then send one copy of the
+approved 55 × 25 mm template and retain its print request ID. If this
+workstation has no provisioned group access, the CLI stops before consent.

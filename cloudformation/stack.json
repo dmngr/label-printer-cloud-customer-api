@@ -47,6 +47,36 @@
       "Type": "String",
       "Default": "DMLabelPrinterCloudTemplateLibrary"
     },
+    "TechnicianAccessIssuer": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^https://[a-z0-9-]+[.]cloudflareaccess[.]com$",
+      "Description": "Dedicated corporate Access team origin"
+    },
+    "TechnicianAccessAudience": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^[a-f0-9]{64}$",
+      "Description": "Dedicated Label Ninja human application audience"
+    },
+    "TechnicianAccessApplication": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^https://[a-z0-9-]+[.]label[.]ninja$",
+      "Description": "Workstation login origin for technicians"
+    },
+    "TechnicianManagerAudience": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^[a-f0-9]{64}$",
+      "Description": "Separate store assignment administrators application audience"
+    },
+    "TechnicianManagerApplication": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^https://[a-z0-9-]+[.]label[.]ninja$",
+      "Description": "Workstation login origin for assignment administrators"
+    },
     "EnrollmentsTableName": {
       "Type": "String",
       "Default": "",
@@ -84,6 +114,11 @@
         "MemorySize": 512,
         "Environment": {
           "Variables": {
+            "LABEL_TECHNICIAN_ACCESS_ISSUER": { "Ref": "TechnicianAccessIssuer" },
+            "LABEL_TECHNICIAN_ACCESS_AUD": { "Ref": "TechnicianAccessAudience" },
+            "LABEL_TECHNICIAN_ACCESS_APP": { "Ref": "TechnicianAccessApplication" },
+            "LABEL_TECHNICIAN_ADMIN_AUD": { "Ref": "TechnicianManagerAudience" },
+            "LABEL_TECHNICIAN_ADMIN_APP": { "Ref": "TechnicianManagerApplication" },
             "DM_LABEL_PRINTER_CLOUD_DEVICES_TABLE": {
               "Ref": "DevicesTableName"
             },

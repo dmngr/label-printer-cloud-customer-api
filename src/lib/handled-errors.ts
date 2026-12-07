@@ -101,7 +101,7 @@ export function logHandledErrorAction(errorCode: string, suppressed: boolean): v
 
 const REDACT_VALUE = "[REDACTED]";
 const SENSITIVE_KEY_RE =
-  /^(authorization|cookie|set-cookie|x-api-key|x-amz-security-token|token|access_token|refresh_token|id_token|password|secret)$/i;
+  /^(authorization|x-label-ninja-group-authorization|cookie|set-cookie|x-api-key|x-amz-security-token|token|access_token|refresh_token|id_token|password|secret)$/i;
 
 /**
  * Recursively replaces values whose key matches the sensitive-key allowlist
