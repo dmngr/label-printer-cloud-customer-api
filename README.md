@@ -178,3 +178,19 @@ for the contract.
 
 The deploy keeps `nodejs24.x`, `arm64`, and
 `dist/handlers/customer-api.handler` as enforced postconditions.
+
+## Pending first enrollments
+
+With `DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE` set, the group list advertises
+`enrollmentAvailable`. On the existing authenticated customer API, use
+`GET /api/v1/me/groups/{group}/enrollments` and
+`POST /api/v1/me/groups/{group}/enrollments/{installationId}`. The POST
+accepts the exact `generation`, `serverId` and `storeCode` displayed in a
+live offer. A repeated request preserves the first consent. Changed, withdrawn
+and expired offers return HTTP 409. A successful response means the request was
+recorded. Only a sync from the actual installation confirms activation.
+
+The table template is `cloudformation/enrollments.json`. The browser API may
+condition-check verified offers and write only the consent partition. Leave the
+feature disabled until the verification, issuance and native pickup services
+have been tested together in the target environment.

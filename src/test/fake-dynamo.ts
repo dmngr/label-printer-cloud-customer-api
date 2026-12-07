@@ -14,7 +14,7 @@ interface Command {
   input: Record<string, unknown>;
 }
 const keyOf = (item: Item): string =>
-  item.Pk ? item.Pk.S + "/" + item.Sk.S : item.GroupId ? item.GroupId.S + "/" + item.ItemKey.S : (item.Id?.N ?? item.DeviceCode?.S ?? item.TokenHash?.S ?? item.CounterName?.S ?? "");
+  item.PartitionKey ? item.PartitionKey.S + "/" + item.InstallationId.S : item.Pk ? item.Pk.S + "/" + item.Sk.S : item.GroupId ? item.GroupId.S + "/" + item.ItemKey.S : (item.Id?.N ?? item.DeviceCode?.S ?? item.TokenHash?.S ?? item.CounterName?.S ?? "");
 function conditionMatches(input: Record<string, unknown>, current: Item | undefined): boolean {
   const names = input.ExpressionAttributeNames as Record<string, string> | undefined;
   const values = input.ExpressionAttributeValues as Item | undefined;
@@ -25,6 +25,12 @@ function conditionMatches(input: Record<string, unknown>, current: Item | undefi
     const alternatives = clause.match(/^\((\w+) = (:\w+) OR (\w+) = (:\w+)\)$/u);
     if (alternatives) return JSON.stringify(current?.[alternatives[1]]) === JSON.stringify(values?.[alternatives[2]])
       || JSON.stringify(current?.[alternatives[3]]) === JSON.stringify(values?.[alternatives[4]]);
+    const replaceOffer = clause.match(/^attribute_not_exists\((\w+)\) OR (\w+) <> (:\w+)$/u);
+    if (replaceOffer) return !current?.[replaceOffer[1]] || current?.[replaceOffer[2]]?.S !== values?.[replaceOffer[3]]?.S;
+    const greater = clause.match(/^(\w+) > (:\w+)$/u);
+    if (greater) return Number(current?.[greater[1]]?.N) > Number(values?.[greater[2]]?.N);
+    const contains = clause.match(/^contains\((\w+), (:\w+)\)$/u);
+    if (contains) return Boolean(current?.[contains[1]]?.SS?.includes(values?.[contains[2]]?.S ?? ""));
     const equality = clause.match(/^(\w+) = (:\w+)$/u);
     if (!equality) throw new Error("Unsupported fixture condition: " + clause);
     return JSON.stringify(current?.[equality[1]]) === JSON.stringify(values?.[equality[2]]);
@@ -88,7 +94,7 @@ export class FakeDynamo {
     if (command.kind === "QueryCommand") {
       const values = input.ExpressionAttributeValues as Item;
       const rows = [...table.values()].filter(item =>
-        item.GroupId
+        item.PartitionKey ? item.PartitionKey.S === values[":partition"].S : item.GroupId
           ? item.GroupId.S === values[":group"].S && item.ItemKey.S!.startsWith(values[":prefix"].S!)
           : item.DeviceCode.S === values[":dc"].S && (!values[":sk"] || item.CodeSortKey.S!.startsWith(values[":sk"].S!)),
       );

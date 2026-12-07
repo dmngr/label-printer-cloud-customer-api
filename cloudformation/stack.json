@@ -46,6 +46,15 @@
     "TemplateLibraryTableName": {
       "Type": "String",
       "Default": "DMLabelPrinterCloudTemplateLibrary"
+    },
+    "EnrollmentsTableName": {
+      "Type": "String",
+      "Default": "",
+      "AllowedValues": [
+        "",
+        "DMLabelPrinterCloudEnrollments"
+      ],
+      "Description": "Enable the browser enrollment surface only after the management verifier and enrollment delivery are ready."
     }
   },
   "Resources": {
@@ -89,6 +98,9 @@
             },
             "DM_LABEL_PRINTER_CLOUD_TEMPLATE_LIBRARY_TABLE": {
               "Ref": "TemplateLibraryTableName"
+            },
+            "DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE": {
+              "Ref": "EnrollmentsTableName"
             }
           }
         }

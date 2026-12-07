@@ -109,3 +109,43 @@ test("real handler persists and reads library transactions; foreign group writes
   assert.equal(db.table("DMLabelPrinterCloudTemplateLibrary").size, 3);
   assert.equal((await request("/api/v1/me/groups/group-a/templates", undefined, "invalid")).statusCode, 401);
 });
+
+test("one-click enrollment uses the signed-in group, preserves the first consent and sends zero print commands", async () => {
+  const table = "EnrollmentTest";
+  const old = process.env.DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE;
+  process.env.DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE = table;
+  const installationId = "dc95ea1a-b4e0-49ea-acd6-c09a0d05ae11";
+  const generation = "14debbdb-c7eb-49cb-b9d8-3ea219aec514";
+  const body = { generation, serverId: "kds-two", storeCode: "store-two" };
+  const path = "/api/v1/me/groups/group-a/enrollments";
+  const target = path + "/" + installationId;
+  const expiry = Math.floor(Date.now()/1000) + 60;
+  const offer = { PartitionKey: { S: "OFFER#group-a" }, InstallationId: { S: installationId }, Generation: { S: generation }, ServerId: { S: body.serverId }, StoreCode: { S: body.storeCode }, ComputerName: { S: "test-kds" }, ExpiresAt: { N: String(expiry) } };
+  const commands = db.table("DMLabelPrinterCloudDeviceCommands").size;
+  try {
+    db.seed(table, offer);
+    assert.equal(JSON.parse((await request("/api/v1/me/groups")).body).enrollmentAvailable, true);
+    assert.equal((await request(path, undefined, "invalid")).statusCode,401);
+    assert.equal((await request(target.replace("group-a","group-b"), body)).statusCode,403);
+    assert.equal(JSON.parse((await request(path)).body).items[0].status, "available");
+    assert.equal((await request(target, { ...body, hostname:"test-kds" })).statusCode,400);
+    assert.equal((await request(target, { ...body, storeCode:"other" })).statusCode,409);
+    assert.equal((await request(target, { ...body, serverId:"other" })).statusCode,409);
+    assert.equal((await request(target, body)).statusCode,200);
+    const consent = structuredClone(db.table(table).get("CONSENT#group-a/"+installationId));
+    assert.ok(consent?.RequestedBy.S);
+    assert.equal(JSON.parse((await request(path)).body).items[0].status, "requested");
+    assert.equal((await request(target, body)).statusCode,200);
+    assert.deepEqual(db.table(table).get("CONSENT#group-a/"+installationId),consent);
+    db.seed(table, { ...offer, Generation: { S: "4f893021-cb8f-4272-869d-41ee31228764" } });
+    assert.equal((await request(target, body)).statusCode,409);
+    assert.equal(JSON.parse((await request(path)).body).items[0].status, "available");
+    db.seed(table,{ ...offer, ExpiresAt:{N:"1"} });
+    assert.deepEqual(JSON.parse((await request(path)).body).items,[]);
+    assert.equal((await request(target,body)).statusCode,409);
+    assert.equal(db.table("DMLabelPrinterCloudDeviceCommands").size,commands);
+  } finally {
+    if (old === undefined) delete process.env.DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE;
+    else process.env.DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE = old;
+  }
+});

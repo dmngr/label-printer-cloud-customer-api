@@ -2,6 +2,66 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ListEnrollmentState",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "OFFER#*",
+            "CONSENT#*"
+          ]
+        },
+        "ForAllValues:StringEquals": {
+          "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt"]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false",
+          "dynamodb:Attributes": "false"
+        }
+      }
+    },
+    {
+      "Sid": "CheckEnrollmentState",
+      "Effect": "Allow",
+      "Action": "dynamodb:ConditionCheckItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "OFFER#*",
+            "CONSENT#*"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        },
+        "StringEquals": {
+          "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+      }
+    },
+    {
+      "Sid": "RecordEnrollmentConsent",
+      "Effect": "Allow",
+      "Action": "dynamodb:PutItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringLike": {
+          "dynamodb:LeadingKeys": [
+            "CONSENT#*"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        },
+        "StringEquals": {
+          "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+      }
+    },
+    {
       "Sid": "ReadPrintImageJob",
       "Effect": "Allow",
       "Action": "dynamodb:GetItem",
@@ -61,6 +121,13 @@
       "Effect": "Allow",
       "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
       "Resource": "arn:aws:logs:eu-west-1:787324535455:log-group:/aws/lambda/label-printer-cloud-customer-api:*"
+    },
+    {
+      "Sid": "CheckEnrollmentMembership",
+      "Effect": "Allow",
+      "Action": "dynamodb:ConditionCheckItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudCustomerTokens",
+      "Condition": { "StringEquals": { "dynamodb:EnclosingOperation": "TransactWriteItems" } }
     },
     {
       "Sid": "ReadAndTouchCustomerTokens",

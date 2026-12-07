@@ -65,6 +65,8 @@ if (typeof BigInt === "function" && !BigInt.prototype.toJSON) {
   });
 }
 
+import { enrollmentRoute } from "../lib/installation-enrollments";
+import { InstallationEnrollments } from "../storage/installation-enrollments";
 import type { APIGatewayProxyHandlerV2, LambdaFunctionURLEvent } from "aws-lambda";
 
 import { loadOptions, type CustomerApiOptions } from "../config";
@@ -1176,6 +1178,15 @@ export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
     void store.touchCustomerTokenLastUsed(auth.caller.tokenHash, nowIso);
 
     try {
+      const enrollmentTable = process.env.DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE?.trim();
+      if (enrollmentTable) {
+        const response = await enrollmentRoute(method, rawPath, auth.caller.storeIds, auth.caller.tokenHash,
+          readRequestBody(fnEvent), new InstallationEnrollments(enrollmentTable, options.customerTokensTableName));
+        if (response) {
+          if (response.status < 400) console.log("RequestId SUCCESS");
+          return jsonResponse(response.status, response.body);
+        }
+      }
       const libraryTable = new DynamoTemplateLibraryTable(options.templateLibraryTableName);
       const library = new TemplateLibrary(libraryTable);
       const result = await libraryRoute(
@@ -1190,6 +1201,8 @@ export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
       );
       if (result) {
         console.log("RequestId SUCCESS");
+        if (method === "GET" && rawPath === "/api/v1/me/groups" && enrollmentTable)
+          return jsonResponse(result.status, { ...(result.body as object), enrollmentAvailable: true });
         return jsonResponse(result.status, result.body);
       }
     } catch (error) {
