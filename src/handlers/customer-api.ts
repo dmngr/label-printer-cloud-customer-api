@@ -1166,6 +1166,12 @@ export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
     const rawPath = fnEvent.rawPath ?? "";
     const store = new DynamoCustomerApiStore(options);
 
+    if (rawPath.startsWith("/api/v1/technician/")) {
+      const { technicianHttp } = await import("../lib/technician-http");
+      const response = await technicianHttp(fnEvent, store, options);
+      if (typeof response.statusCode === "number" && response.statusCode < 400) console.log("RequestId SUCCESS");
+      return { ...response, headers: { ...response.headers, "Cache-Control": "no-store" } };
+    }
     const auth = await authorizeRequest(fnEvent, store);
     if (auth.kind === "fail") {
       logHandledErrorAction(auth.failure.errorCode, shouldSuppress(auth.failure.errorCode));
@@ -1355,7 +1361,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
     // Final generic catch — log redacted event once, structured error summary,
     // and a handled-error marker if it was a CustomError. Never emit
     // RequestId SUCCESS from here.
-    console.log("event", JSON.stringify(redactDeep(event)));
+    if (!fnEvent.rawPath?.startsWith("/api/v1/technician/")) console.log("event", JSON.stringify(redactDeep(event)));
     if (error instanceof CustomError) {
       logHandledErrorAction(error.code, shouldSuppress(error.code));
     }

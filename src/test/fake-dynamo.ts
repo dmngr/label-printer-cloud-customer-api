@@ -16,6 +16,7 @@ interface Command {
 const keyOf = (item: Item): string =>
   item.PartitionKey ? item.PartitionKey.S + "/" + item.InstallationId.S : item.Pk ? item.Pk.S + "/" + item.Sk.S : item.GroupId ? item.GroupId.S + "/" + item.ItemKey.S : (item.Id?.N ?? item.DeviceCode?.S ?? item.TokenHash?.S ?? item.CounterName?.S ?? "");
 function conditionMatches(input: Record<string, unknown>, current: Item | undefined): boolean {
+  if(input.ConditionExpression==="attribute_not_exists(PartitionKey) OR attribute_exists(RevokedAt)") return !current?.PartitionKey || Boolean(current.RevokedAt);
   const names = input.ExpressionAttributeNames as Record<string, string> | undefined;
   const values = input.ExpressionAttributeValues as Item | undefined;
   return String(input.ConditionExpression).split(" AND ").every(raw => {

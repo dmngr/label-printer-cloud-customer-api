@@ -190,12 +190,15 @@ live offer. A repeated request preserves the first consent. Changed, withdrawn
 and expired offers return HTTP 409. A successful response means the request was
 recorded. Only a sync from the actual installation confirms activation.
 
-The table template is `cloudformation/enrollments.json`. The browser API may
-condition-check verified offers and write only the consent partition. Leave the
+The table template is `cloudformation/enrollments.json`. The browser API can check verified offers and write consent. The workforce assignment is managed separately through the technician API. Leave the
 feature disabled until the verification, issuance and native pickup services
 have been tested together in the target environment.
 
-## Connect a managed installation from the operator workstation
+## Technician sign-in and store enrollment
+
+Use the [technician CLI guide](docs/technician-cli.md) for corporate sign-in, store assignments, background enrollment, and the commissioning print.
+
+## Connect with an existing group credential
 
 Use Node.js 24 and the technician's own Label Ninja Cloud group credential from
 the organization's configured credential provider. Pipe its value into the command

@@ -231,11 +231,12 @@ export class DynamoCustomerApiStore {
    * Looks up the customer-token row by its sha256 hash. Returns null if no
    * such row exists.
    */
-  async getCustomerToken(tokenHash: string): Promise<CustomerTokenRecord | null> {
+  async getCustomerToken(tokenHash: string, consistent = false): Promise<CustomerTokenRecord | null> {
     const response = await dynamoClient.send(
       new GetItemCommand({
         TableName: this.options.customerTokensTableName,
         Key: { TokenHash: s(tokenHash) },
+        ...(consistent && {ConsistentRead:true}),
       }),
     );
 
@@ -355,7 +356,7 @@ export class DynamoCustomerApiStore {
       printersReportedAtUtc: readNullableString(item, "PrintersReportedAtUtc"),
       deviceName: readString(item, "DeviceName"),
       appVersion: readString(item, "AppVersion"),
-      printRequestProtocolVersion: Number(readString(item, "PrintRequestProtocolVersion") || "0"),
+      printRequestProtocolVersion: Number(item.PrintRequestProtocolVersion?.N ?? item.PrintRequestProtocolVersion?.S ?? 0),
       lastSeenAtUtc: readString(item, "LastSeenAtUtc"),
       pendingCommands: readNumber(item, "PendingCommands"),
       failedJobs: readNumber(item, "FailedJobs"),

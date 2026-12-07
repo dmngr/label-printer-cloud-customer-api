@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
+import type { TechnicianDirectory, TechnicianGrant, TechnicianTarget } from "../lib/technician-enrollment";
+import type { TechnicianIdentity } from "../lib/technician-identity";
 import type { EnrollmentConsent, EnrollmentRepository, VerifiedInstallation } from "../lib/installation-enrollments";
 
-type Item = Record<string, { S?: string; N?: string }>;
+type Item = Record<string, { S?: string; N?: string; BOOL?: boolean }>;
 interface Output {
   Items?: Item[];
   Item?: Item;
@@ -8,6 +11,7 @@ interface Output {
 }
 interface Sdk {
   DynamoDBClient: new (config: object) => { send(command: unknown): Promise<Output> };
+  GetItemCommand: new (input: object) => unknown;
   QueryCommand: new (input: object) => unknown;
   TransactWriteItemsCommand: new (input: object) => unknown;
 }
@@ -23,7 +27,7 @@ function storage() {
 function identity(item: Item): EnrollmentConsent {
   return { installationId: item.InstallationId.S!, generation: item.Generation.S!, storeCode: item.StoreCode.S!, serverId: item.ServerId.S! };
 }
-export class InstallationEnrollments implements EnrollmentRepository {
+export class InstallationEnrollments implements EnrollmentRepository, TechnicianDirectory {
   constructor(
     private readonly table: string,
     private readonly tokenTable: string,
@@ -55,15 +59,197 @@ export class InstallationEnrollments implements EnrollmentRepository {
   async consents(group: string): Promise<EnrollmentConsent[]> {
     return (await this.list("CONSENT#" + group, "InstallationId,Generation,StoreCode,ServerId")).map(identity);
   }
-  async request(group: string, target: EnrollmentConsent, actor: string, now: number): Promise<boolean> {
+  private async get(partition: string, id: string, projection: string) {
     const { sdk, client } = storage();
-    const start = Date.now();
-    const membership = {
+    return (
+      await client.send(
+        new sdk.GetItemCommand({
+          TableName: this.table,
+          ConsistentRead: true,
+          ProjectionExpression: projection,
+          Key: { PartitionKey: { S: partition }, InstallationId: { S: id } },
+        }),
+      )
+    ).Item;
+  }
+  async grant(group: string, store: string, subject: string): Promise<TechnicianGrant | undefined> {
+    const row = await this.get(
+      "TECH#" + group,
+      store + "/" + subject,
+      "StoreCode,SubjectId,ParentMember,GrantRevision,AllowedInstallation,ServerId,CanTestPrint,GrantScope",
+    );
+    if (
+      row?.SubjectId?.S !== subject ||
+      row.StoreCode?.S !== store ||
+      !/^[a-f0-9]{64}$/.test(row.ParentMember?.S ?? "") ||
+      !["installation", "store"].includes(row.GrantScope?.S ?? "") ||
+      !row.ServerId?.S ||
+      !row.GrantRevision?.S ||
+      !row.AllowedInstallation?.S
+    )
+      return undefined;
+    return {
+      group,
+      store,
+      subject,
+      member: row.ParentMember.S!,
+      revision: row.GrantRevision.S,
+      installation: row.AllowedInstallation.S,
+      server: row.ServerId.S,
+      scope: row.GrantScope.S as TechnicianGrant["scope"],
+      testPrint: row.GrantScope.S === "installation" && row.CanTestPrint?.BOOL === true,
+    };
+  }
+  async offer(group: string, id: string) {
+    const row = await this.get("OFFER#" + group, id, "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt");
+    return row && { ...identity(row), hostname: row.ComputerName.S!, expiresAt: Number(row.ExpiresAt.N) };
+  }
+  async requested(grant: TechnicianGrant, o: VerifiedInstallation) {
+    const row = await this.get(
+      "CONSENT#" + grant.group,
+      o.installationId,
+      "Generation,StoreCode,ServerId,ExpiresAt,DispatchedAt,AuthorityKind,GrantRevision,SubjectId,ParentMember",
+    );
+    return (
+      row?.Generation?.S === o.generation &&
+      (Boolean(row.DispatchedAt?.N) ||
+        (row.AuthorityKind?.S === "workforce-v1" &&
+          row.GrantRevision?.S === grant.revision &&
+          row.SubjectId?.S === grant.subject &&
+          row.ParentMember?.S === grant.member)) &&
+      row.StoreCode?.S === o.storeCode &&
+      row.ServerId?.S === o.serverId &&
+      Number(row.ExpiresAt?.N) > Math.floor(Date.now() / 1000)
+    );
+  }
+  private async transact(items: object[]) {
+    const { sdk, client } = storage();
+    try {
+      await client.send(new sdk.TransactWriteItemsCommand({ TransactItems: items }));
+      return true;
+    } catch (error) {
+      const cause = error as { name: string; CancellationReasons?: { Code?: string }[] };
+      if (
+        cause.name === "TransactionCanceledException" &&
+        cause.CancellationReasons?.some(r => r.Code === "ConditionalCheckFailed") &&
+        cause.CancellationReasons.every(r => !r.Code || ["None", "ConditionalCheckFailed"].includes(r.Code))
+      )
+        return false;
+      throw error;
+    }
+  }
+  private membership(group: string, member: string) {
+    return {
       TableName: this.tokenTable,
-      Key: { TokenHash: { S: actor } },
+      Key: { TokenHash: { S: member } },
       ConditionExpression: "contains(StoreIds, :group)",
       ExpressionAttributeValues: { ":group": { S: group } },
     };
+  }
+  private grantCondition(g: TechnicianGrant) {
+    return {
+      TableName: this.table,
+      Key: { PartitionKey: { S: "TECH#" + g.group }, InstallationId: { S: g.store + "/" + g.subject } },
+      ConditionExpression:
+        "GrantScope = :scope AND GrantRevision = :r AND ParentMember = :m AND AllowedInstallation = :i AND SubjectId = :s AND StoreCode = :store AND ServerId = :server",
+      ExpressionAttributeValues: {
+        ":scope": { S: g.scope },
+        ":r": { S: g.revision },
+        ":m": { S: g.member },
+        ":i": { S: g.installation },
+        ":s": { S: g.subject },
+        ":store": { S: g.store },
+        ":server": { S: g.server },
+      },
+    };
+  }
+  async link(
+    t: TechnicianTarget,
+    o: VerifiedInstallation,
+    tech: TechnicianIdentity,
+    member: string,
+    grantedBy: string,
+    allowTest: boolean,
+    scope: TechnicianGrant["scope"],
+  ) {
+    const now = Math.floor(Date.now() / 1000);
+    if (tech.expires <= now) return false;
+    return this.transact([
+      { ConditionCheck: this.membership(t.group, member) },
+      {
+        ConditionCheck: {
+          TableName: this.table,
+          Key: { PartitionKey: { S: "OFFER#" + t.group }, InstallationId: { S: o.installationId } },
+          ConditionExpression: "Generation = :g AND StoreCode = :s AND ServerId = :t AND ComputerName = :h AND ExpiresAt > :now",
+          ExpressionAttributeValues: {
+            ":g": { S: o.generation },
+            ":s": { S: o.storeCode },
+            ":t": { S: o.serverId },
+            ":h": { S: o.hostname },
+            ":now": { N: String(now) },
+          },
+        },
+      },
+      {
+        Put: {
+          TableName: this.table,
+          Item: {
+            PartitionKey: { S: "TECH#" + t.group },
+            InstallationId: { S: t.store + "/" + tech.id },
+            SubjectId: { S: tech.id },
+            GrantedBy: { S: grantedBy },
+            GrantScope: { S: scope },
+            CanTestPrint: { BOOL: allowTest },
+            ServerId: { S: o.serverId },
+            StoreCode: { S: o.storeCode },
+            AllowedInstallation: { S: o.installationId },
+            ParentMember: { S: member },
+            GrantRevision: { S: randomUUID() },
+            CreatedAt: { N: String(now) },
+          },
+          ConditionExpression: "attribute_not_exists(PartitionKey) OR attribute_exists(RevokedAt)",
+        },
+      },
+    ]);
+  }
+  printConditions(g: TechnicianGrant) {
+    const condition = this.grantCondition(g);
+    return [
+      { ConditionCheck: this.membership(g.group, g.member) },
+      {
+        ConditionCheck: {
+          ...condition,
+          ConditionExpression: condition.ConditionExpression + " AND CanTestPrint = :yes",
+          ExpressionAttributeValues: { ...condition.ExpressionAttributeValues, ":yes": { BOOL: true } },
+        },
+      },
+    ];
+  }
+  revoke(g: TechnicianGrant, by: string, managerMember?: string) {
+    const { Key, ...condition } = this.grantCondition(g);
+    return this.transact([
+      ...(managerMember ? [{ ConditionCheck: this.membership(g.group, managerMember) }] : []),
+      {
+        Put: {
+          ...condition,
+          Item: { ...Key, RevokedAt: { N: String(Math.floor(Date.now() / 1000)) }, RevokedBy: { S: by }, PriorRevision: { S: g.revision } },
+        },
+      },
+    ]);
+  }
+  connect(g: TechnicianGrant, o: VerifiedInstallation, expires: number) {
+    return this.request(g.group, o, g.member, Math.floor(Date.now() / 1000), { grant: g, expires });
+  }
+  async request(
+    group: string,
+    target: EnrollmentConsent,
+    actor: string,
+    now: number,
+    technician?: { grant: TechnicianGrant; expires: number },
+  ): Promise<boolean> {
+    const { sdk, client } = storage();
+    const start = Date.now();
+    const membership = this.membership(group, actor);
     const id = { S: target.installationId };
     const generation = { S: target.generation },
       store = { S: target.storeCode },
@@ -79,13 +265,24 @@ export class InstallationEnrollments implements EnrollmentRepository {
     };
     const consentKey = { PartitionKey: { S: "CONSENT#" + group }, InstallationId: id };
     const tx = async (replay: boolean) => {
+      if (technician && technician.expires <= Math.floor(Date.now() / 1000)) return false;
       const consent = replay
         ? {
             ConditionCheck: {
               TableName: this.table,
               Key: consentKey,
-              ConditionExpression: "Generation = :generation AND StoreCode = :store AND ServerId = :server",
-              ExpressionAttributeValues: expected,
+              ConditionExpression:
+                "Generation = :generation AND StoreCode = :store AND ServerId = :server" +
+                (technician ? " AND SubjectId = :subject AND GrantRevision = :r AND ParentMember = :m AND ExpiresAt > :t" : ""),
+              ExpressionAttributeValues: {
+                ...expected,
+                ...(technician && {
+                  ":subject": { S: technician.grant.subject },
+                  ":r": { S: technician.grant.revision },
+                  ":m": { S: actor },
+                  ":t": { N: String(Math.floor(Date.now() / 1000)) },
+                }),
+              },
             },
           }
         : {
@@ -96,10 +293,18 @@ export class InstallationEnrollments implements EnrollmentRepository {
                 Generation: generation,
                 StoreCode: store,
                 ServerId: server,
-                RequestedBy: { S: actor.slice(0, 16) },
-                MembershipHash: { S: actor },
+                RequestedBy: { S: (technician?.grant.subject ?? actor).slice(0, 16) },
+                ...(technician
+                  ? {
+                      ParentMember: { S: actor },
+                      SubjectId: { S: technician.grant.subject },
+                      GrantRevision: { S: technician.grant.revision },
+                      GrantScope: { S: technician.grant.scope },
+                      AuthorityKind: { S: "workforce-v1" },
+                    }
+                  : { MembershipHash: { S: actor } }),
                 RequestedAt: { N: String(now) },
-                ExpiresAt: { N: String(now + 86400) },
+                ExpiresAt: { N: String(Math.min(now + 86400, technician?.expires ?? Infinity)) },
               },
               ConditionExpression: "attribute_not_exists(PartitionKey) OR Generation <> :generation",
               ExpressionAttributeValues: { ":generation": generation },
@@ -107,7 +312,14 @@ export class InstallationEnrollments implements EnrollmentRepository {
           };
       try {
         await client.send(
-          new sdk.TransactWriteItemsCommand({ TransactItems: [{ ConditionCheck: membership }, { ConditionCheck: verify }, consent] }),
+          new sdk.TransactWriteItemsCommand({
+            TransactItems: [
+              { ConditionCheck: membership },
+              ...(technician ? [{ ConditionCheck: this.grantCondition(technician.grant) }] : []),
+              { ConditionCheck: verify },
+              consent,
+            ],
+          }),
         );
         return true;
       } catch (error) {

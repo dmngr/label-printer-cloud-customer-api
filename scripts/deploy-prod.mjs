@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import { createRequire } from "node:module";
 
 const EXPECTED_ACCOUNT = "787324535455";
 const EXPECTED_REGION = "eu-west-1";
@@ -34,7 +35,27 @@ const trustPolicyPath = path.join(repoRoot, "infra", "lambda-assume-role-policy.
 const executionPolicyPath = path.join(repoRoot, "infra", "customer-api-execution-policy.json");
 const profile = process.env.AWS_PROFILE?.trim() || "dm";
 const region = process.env.AWS_REGION?.trim() || process.env.AWS_DEFAULT_REGION?.trim() || EXPECTED_REGION;
-const checkOnly = process.argv.includes("--check");
+const { values: flags } = parseArgs({ options: { check: { type: "boolean" }, "technician-config": { type: "string" } } });
+const checkOnly = flags.check;
+function technicianEnvironment(file) {
+  if (!file) return {};
+  const data = JSON.parse(fs.readFileSync(file, "utf8"));
+  const keys = [
+    "LABEL_TECHNICIAN_ACCESS_ISSUER",
+    "LABEL_TECHNICIAN_ACCESS_AUD",
+    "LABEL_TECHNICIAN_ACCESS_APP",
+    "LABEL_TECHNICIAN_ADMIN_AUD",
+    "LABEL_TECHNICIAN_ADMIN_APP",
+  ];
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("Invalid technician configuration");
+  if (Object.keys(data).length === 1 && data.enabled === false) return Object.fromEntries(keys.map(key => [key, ""]));
+  if (Object.keys(data).length !== keys.length || !keys.every(key => typeof data[key] === "string"))
+    throw Error("Expected the five public workforce application settings");
+  const { workforceApp } = createRequire(import.meta.url)("../dist/lib/technician-identity.js");
+  if (!workforceApp(data) || !workforceApp(data, true)) throw Error("Invalid or overlapping workforce applications");
+  return data;
+}
+const workforce = technicianEnvironment(flags["technician-config"]);
 
 let frozenAws;
 function aws(args, options = {}) {
@@ -247,7 +268,7 @@ try {
   }
   const roleArn = ensureRole();
   roleChanged = before.Role !== roleArn;
-  const nextEnvironment = { ...beforeEnvironment, ...EXPECTED_ENVIRONMENT };
+  const nextEnvironment = { ...beforeEnvironment, ...EXPECTED_ENVIRONMENT, ...workforce };
   const environmentPath = writeEnvironment(tempDir, "environment.json", nextEnvironment);
 
   updateConfiguration(
