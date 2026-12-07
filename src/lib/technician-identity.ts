@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import type { JWTVerifyGetKey } from "jose";
+// The build copies this native JavaScript boundary verbatim. TypeScript CommonJS would rewrite its import().
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { loadJose } = require("./load-jose.js") as { loadJose(): Promise<typeof import("jose")> };
 
 export interface TechnicianIdentity {
   id: string;
@@ -27,6 +30,7 @@ export function workforceApp(env = process.env, management = false): WorkforceAp
 let certs: { issuer: string; resolve: JWTVerifyGetKey } | undefined;
 export async function verifyTechnician(token: string, app: WorkforceApp, resolver?: JWTVerifyGetKey): Promise<TechnicianIdentity | undefined> {
   if (!token || token.length > 16384) return undefined;
+  const { createRemoteJWKSet, jwtVerify } = await loadJose();
   if (!resolver && certs?.issuer !== app.issuer) {
     certs = { issuer: app.issuer, resolve: createRemoteJWKSet(new URL("/cdn-cgi/access/certs", app.issuer), { timeoutDuration: 4000 }) };
   }
