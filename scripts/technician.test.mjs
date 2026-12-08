@@ -61,6 +61,16 @@ function seedOffer() {
   });
   db.seed("DMLabelPrinterCloudCustomerTokens", { TokenHash: av(hash), StoreIds: { SS: [t.group] } });
 }
+test("unconfigured technician discovery is available under the Lambda runtime defaults", async () => {
+  for (const route of ["login", "management-login"]) {
+    const response = await handler(
+      { rawPath: "/api/v1/technician/" + route, headers: {}, requestContext: { http: { method: "GET" } } },
+      { awsRequestId: "fixture" },
+    );
+    assert.equal(response.statusCode, 503);
+    assert.deepEqual(JSON.parse(response.body), { error: "technician_access_unconfigured" });
+  }
+});
 test("Cloud entry point authenticates signed human identity, bounds the store and checks the owner again", async tcase => {
   Object.assign(process.env, env);
   tcase.after(() => {
