@@ -19,7 +19,15 @@ test("browser can only record consents in the dedicated table as part of a trans
       assert.equal(statement.Condition.StringEquals["dynamodb:EnclosingOperation"], "TransactWriteItems");
     }
   }
-  const customer = policies.filter(s => !s.Sid.includes("Workforce"));
+  const office = policies.filter(s => s.Sid.endsWith("OfficeBrowserApproval"));
+  assert.deepEqual(office.map(s => s.Action).sort(), ["dynamodb:GetItem", "dynamodb:PutItem"]);
+  for (const statement of office) {
+    assert.equal(statement.Effect, "Allow");
+    assert.deepEqual(statement.Condition["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"], ["OFFICE#crats"]);
+    assert.equal(statement.Condition.Null["dynamodb:LeadingKeys"], "false");
+    if (statement.Action === "dynamodb:PutItem") assert.equal(statement.Condition.StringEquals["dynamodb:EnclosingOperation"], "TransactWriteItems");
+  }
+  const customer = policies.filter(s => !workforce.includes(s) && !office.includes(s));
   assert.equal(customer.length, 3);
   const member = read("../infra/customer-api-execution-policy.json").Statement.find(s => s.Sid === "CheckEnrollmentMembership");
   assert.equal(member.Action, "dynamodb:ConditionCheckItem");

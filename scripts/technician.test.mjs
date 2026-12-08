@@ -222,3 +222,77 @@ test("CLI checks previous commissioning receipt and never resends an ambiguous s
   assert.equal(existing.id, 12);
   assert.ok(!JSON.stringify(redactDeep({ "X-Label-Ninja-Group-Authorization": "sensitive" })).includes("sensitive"));
 });
+
+test("a manager can delegate restricted office access with fresh group authority and revoke it", async ctx => {
+  Object.assign(process.env, env);
+  ctx.after(() => {
+    for (const key of Object.keys(env)) delete process.env[key];
+  });
+  ctx.mock.method(globalThis, "fetch", async url => {
+    assert.equal(String(url), issuer + "/cdn-cgi/access/certs");
+    return Response.json({ keys: [jwk] });
+  });
+  const approve = "approve-office-browser";
+  const revoke = "revoke-office-browser";
+  const nowSec = Math.floor(Date.now() / 1000);
+  const deadline = nowSec + 290;
+  const browser = "office1." + deadline + "." + "D".repeat(43);
+  const request = "office1." + deadline + "." + createHash("sha256").update(browser).digest("hex");
+  const input = { group: "crats", request };
+  const signed = groups => jwt({ aud: adminAud, exp: nowSec + 110, oidc_fields: { label_ninja_browser_approval_groups: groups } });
+  const manager = await signed(["crats"]);
+  const info = async (bearer, method = "GET", path = "/api/v1/me/office-session") =>
+    handler(
+      {
+        rawPath: path,
+        headers: { authorization: "Bearer " + bearer },
+        requestContext: { http: { method } },
+      },
+      { awsRequestId: "fixture" },
+    );
+  const groupToken = "DMLabelPrinterCloudCustomerTokens";
+  const membership = stores => db.seed(groupToken, { TokenHash: av(hash), StoreIds: { SS: stores } });
+  membership(["elsewhere"]);
+  assert.equal((await ticket(approve, input, manager, owner)).code, 403);
+  membership(["elsewhere", "crats"]);
+  for (const invalid of [admin, token, await signed(["other"]), await signed("*"), await signed(["*"]), await signed([true, "crats"])])
+    assert.equal((await ticket(approve, input, invalid, owner)).code, 401);
+  assert.equal((await ticket(approve, input, manager)).code, 403);
+  assert.equal((await ticket(approve, { ...input, group: "other" }, manager, owner)).code, 400);
+  assert.equal((await ticket(approve, { ...input, request: request.replace(String(deadline), String(nowSec - 1)) }, manager, owner)).code, 400);
+  assert.equal((await info(browser)).statusCode, 401);
+  const approved = await ticket(approve, input, manager, owner);
+  assert.deepEqual(approved.body, { status: "approved", group: "crats", expires: nowSec + 110 });
+  assert.equal((await ticket(approve, input, manager, owner)).code, 403);
+  assert.equal((await info(request)).statusCode, 401);
+  assert.equal((await info(browser.replace(/D$/, "X"))).statusCode, 401);
+  assert.equal((await info(browser)).headers["Cache-Control"], "no-store");
+  assert.deepEqual(JSON.parse((await info(browser)).body), { group: "crats", expires: nowSec + 110 });
+  assert.equal((await info(browser, "GET", "/api/v1/me/groups/elsewhere/enrollments")).statusCode, 403);
+  assert.equal((await info(browser, "POST", "/api/v1/me/groups/crats/enrollments/" + randomUUID())).statusCode, 403);
+  assert.equal((await ticket(approve, input, manager, browser)).code, 403);
+  membership(["elsewhere"]);
+  assert.equal((await info(browser)).statusCode, 401);
+  membership(["crats"]);
+  assert.equal((await ticket(revoke, input, manager, owner)).code, 200);
+  assert.equal((await info(browser)).statusCode, 401);
+  assert.equal((await ticket(approve, input, manager, owner)).code, 403);
+});
+
+test("office CLI only accepts manager credentials on a bounded non-interactive input", async () => {
+  const { officeCredentials } = await import("./technician.mjs");
+  const { Readable } = await import("node:stream");
+  const fixture = { groupCredential: owner, managementAssertion: "abc.def.ghi" };
+  assert.deepEqual(await officeCredentials(Readable.from([JSON.stringify(fixture)])), fixture);
+  for (const input of ["", owner, "z".repeat(17001), "null", JSON.stringify({ ...fixture, managementAssertion: "" })])
+    await assert.rejects(officeCredentials(Readable.from([input])), /Invalid office credentials/);
+  await assert.rejects(officeCredentials({ isTTY: true }), /stdin/);
+});
+
+test("office reads stop at expiry even while the approval row awaits DynamoDB TTL", async () => {
+  const { resolveOffice } = require("../dist/lib/office-browser");
+  const bearer = "office1." + (now + 200) + "." + "D".repeat(43);
+  const directory = { officeSession: async () => ({ member: hash, expires: now + 30 }) };
+  assert.deepEqual(await resolveOffice(bearer, directory, async () => ["crats"], now + 29), { group: "crats", expires: now + 30 });
+  assert.equal(await resolveOffice(bearer, directory, async () => ["crats"], now + 30), undefined);
+});

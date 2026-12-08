@@ -72,6 +72,45 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
       )
     ).Item;
   }
+  async approveOffice(request: string, member: string, subject: string, expires: number) {
+    return this.writeOffice(request, member, subject, expires);
+  }
+  async revokeOffice(request: string, member: string, subject: string) {
+    return this.writeOffice(request, member, subject);
+  }
+  private async writeOffice(request: string, member: string, subject: string, expires?: number) {
+    const condition =
+      expires === undefined
+        ? {
+            ConditionExpression: "ParentMember = :member AND SubjectId = :subject",
+            ExpressionAttributeValues: { ":member": { S: member }, ":subject": { S: subject } },
+          }
+        : { ConditionExpression: "attribute_not_exists(PartitionKey)" };
+    return this.transact([
+      { ConditionCheck: this.membership("crats", member) },
+      {
+        Put: {
+          TableName: this.table,
+          ...condition,
+          Item: {
+            PartitionKey: { S: "OFFICE#crats" },
+            InstallationId: { S: request },
+            ParentMember: { S: member },
+            SubjectId: { S: subject },
+            ExpiresAt: { N: String(Number(request.split(".")[1]) + 900) },
+            ...(expires === undefined ? {} : { SessionUntil: { N: String(expires) } }),
+          },
+        },
+      },
+    ]);
+  }
+  async officeSession(request: string) {
+    const row = await this.get("OFFICE#crats", request, "ParentMember,SessionUntil");
+    const member = row?.ParentMember?.S;
+    const expires = Number(row?.SessionUntil?.N);
+    if (!member || !/^[a-f0-9]{64}$/.test(member) || !Number.isSafeInteger(expires)) return undefined;
+    return { member, expires };
+  }
   async grant(group: string, store: string, subject: string): Promise<TechnicianGrant | undefined> {
     const row = await this.get(
       "TECH#" + group,

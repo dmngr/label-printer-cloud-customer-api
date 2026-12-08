@@ -28,7 +28,7 @@ export function workforceApp(env = process.env, management = false): WorkforceAp
   return { issuer, audience, application };
 }
 let certs: { issuer: string; resolve: JWTVerifyGetKey } | undefined;
-export async function verifyTechnician(token: string, app: WorkforceApp, resolver?: JWTVerifyGetKey): Promise<TechnicianIdentity | undefined> {
+export async function verifyTechnician(token: string, app: WorkforceApp, resolver?: JWTVerifyGetKey, requiredBrowserGroup?: string): Promise<TechnicianIdentity | undefined> {
   if (!token || token.length > 16384) return undefined;
   const { createRemoteJWKSet, jwtVerify } = await loadJose();
   if (!resolver && certs?.issuer !== app.issuer) {
@@ -57,6 +57,12 @@ export async function verifyTechnician(token: string, app: WorkforceApp, resolve
       payload.iat! > Date.now() / 1000
     )
       return undefined;
+    if (requiredBrowserGroup) {
+      const fields = payload.oidc_fields;
+      if (!fields || typeof fields !== "object" || Array.isArray(fields) || !("label_ninja_browser_approval_groups" in fields)) return undefined;
+      const groups = fields.label_ninja_browser_approval_groups;
+      if (!Array.isArray(groups) || !groups.every(g => typeof g === "string") || !groups.includes(requiredBrowserGroup)) return undefined;
+    }
     return {
       id: createHash("sha256")
         .update(JSON.stringify([app.issuer, app.audience, payload.sub]))

@@ -2,6 +2,20 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadOfficeBrowserApproval",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": { "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": ["OFFICE#crats"] }, "Null": { "dynamodb:LeadingKeys": "false" } }
+    },
+    {
+      "Sid": "WriteOfficeBrowserApproval",
+      "Effect": "Allow",
+      "Action": "dynamodb:PutItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": { "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": ["OFFICE#crats"] }, "Null": { "dynamodb:LeadingKeys": "false" }, "StringEquals": { "dynamodb:EnclosingOperation": "TransactWriteItems" } }
+    },
+    {
       "Sid": "ReadWorkforceEnrollment",
       "Effect": "Allow",
       "Action": "dynamodb:GetItem",
