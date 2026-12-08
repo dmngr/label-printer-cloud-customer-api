@@ -1,5 +1,3 @@
-import { workforceApp } from "../lib/technician-identity";
-import { resolveOffice } from "../lib/office-browser";
 /**
  * `customerApi` Lambda: customer catalog, print commands and versioned group templates.
  *
@@ -195,7 +193,6 @@ function corsAllowsOrigin(): true {
 }
 
 interface AuthorizedCaller {
-  officeExpires?: number;
   tokenHash: string;
   storeIds: string[];
 }
@@ -249,7 +246,7 @@ async function ensureAuthorizedDevice(
   return { kind: "ok", record };
 }
 
-async function authorizeRequest(event: LambdaFunctionURLEvent, store: DynamoCustomerApiStore, tokenTable: string): Promise<AuthOutcome> {
+async function authorizeRequest(event: LambdaFunctionURLEvent, store: DynamoCustomerApiStore): Promise<AuthOutcome> {
   const extracted = extractBearer(event);
   if (extracted.kind === "missing") {
     return {
@@ -271,26 +268,6 @@ async function authorizeRequest(event: LambdaFunctionURLEvent, store: DynamoCust
   }
 
   const tokenHash = sha256Hex(extracted.bearer);
-  if (extracted.bearer.startsWith("office1.")) {
-    const table = process.env.DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE;
-    const session =
-      table &&
-      workforceApp(process.env, true) &&
-      (await resolveOffice(
-        extracted.bearer,
-        new InstallationEnrollments(table, tokenTable),
-        async member => (await store.getCustomerToken(member, true))?.storeIds ?? [],
-        Math.floor(Date.now() / 1000),
-      ));
-    if (!session)
-      return { kind: "fail", failure: { response: textResponse(401, "Office approval required"), errorCode: "customer_api_unauthorized" } };
-    if (event.requestContext.http.method !== "GET")
-      return {
-        kind: "fail",
-        failure: { response: textResponse(403, "Use the scoped technician command"), errorCode: "customer_api_forbidden_store" },
-      };
-    return { kind: "ok", caller: { tokenHash, storeIds: [session.group], officeExpires: session.expires } };
-  }
   const tokenRow = await store.getCustomerToken(tokenHash);
   if (tokenRow === null) {
     return {
@@ -1189,13 +1166,20 @@ export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
     const rawPath = fnEvent.rawPath ?? "";
     const store = new DynamoCustomerApiStore(options);
 
+    const officeAuth = extractBearer(fnEvent);
+    if (officeAuth.kind === "ok" && officeAuth.bearer.startsWith("office1.")) return textResponse(401, "Office approval expired");
+    if (rawPath.startsWith("/api/v1/me/office-session") || (officeAuth.kind === "ok" && officeAuth.bearer.startsWith("office2."))) {
+      const { handlePanelOffice } = await import("../lib/panel-office-http");
+      return handlePanelOffice(fnEvent, officeAuth, store, options);
+    }
+
     if (rawPath.startsWith("/api/v1/technician/")) {
       const { technicianHttp } = await import("../lib/technician-http");
       const response = await technicianHttp(fnEvent, store, options);
       if (typeof response.statusCode === "number" && response.statusCode < 400) console.log("RequestId SUCCESS");
       return { ...response, headers: { ...response.headers, "Cache-Control": "no-store" } };
     }
-    const auth = await authorizeRequest(fnEvent, store, options.customerTokensTableName);
+    const auth = await authorizeRequest(fnEvent, store);
     if (auth.kind === "fail") {
       logHandledErrorAction(auth.failure.errorCode, shouldSuppress(auth.failure.errorCode));
       return auth.failure.response;
@@ -1204,11 +1188,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
     // Best-effort touch — don't await; never fail the response on this.
     const nowIso = nowIsoSeconds();
     const nowMs = Date.now();
-    if (auth.caller.officeExpires && rawPath === "/api/v1/me/office-session") {
-      const reply = jsonResponse(200, { group: auth.caller.storeIds[0], expires: auth.caller.officeExpires });
-      return { ...reply, headers: { ...reply.headers, "Cache-Control": "no-store" } };
-    }
-    if (!auth.caller.officeExpires) void store.touchCustomerTokenLastUsed(auth.caller.tokenHash, nowIso);
+    void store.touchCustomerTokenLastUsed(auth.caller.tokenHash, nowIso);
 
     try {
       const enrollmentTable = process.env.DM_LABEL_PRINTER_CLOUD_ENROLLMENTS_TABLE?.trim();
@@ -1388,7 +1368,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
     // Final generic catch — log redacted event once, structured error summary,
     // and a handled-error marker if it was a CustomError. Never emit
     // RequestId SUCCESS from here.
-    if (!fnEvent.rawPath?.startsWith("/api/v1/technician/")) console.log("event", JSON.stringify(redactDeep(event)));
+    if (!fnEvent.rawPath?.startsWith("/api/v1/technician/") && !fnEvent.rawPath?.startsWith("/api/v1/me/office-session")) console.log("event", JSON.stringify(redactDeep(event)));
     if (error instanceof CustomError) {
       logHandledErrorAction(error.code, shouldSuppress(error.code));
     }

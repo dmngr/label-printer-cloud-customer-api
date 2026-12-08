@@ -2,18 +2,90 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ReadOfficeBrowserApproval",
+      "Sid": "GetItemOfficeSession",
       "Effect": "Allow",
       "Action": "dynamodb:GetItem",
-      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
-      "Condition": { "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": ["OFFICE#crats"] }, "Null": { "dynamodb:LeadingKeys": "false" } }
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMPanelLabelNinjaOfficeApprovals",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "DM-SOFT#193624"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        }
+      }
     },
     {
-      "Sid": "WriteOfficeBrowserApproval",
+      "Sid": "ConditionCheckItemOfficeSession",
       "Effect": "Allow",
-      "Action": "dynamodb:PutItem",
-      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
-      "Condition": { "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": ["OFFICE#crats"] }, "Null": { "dynamodb:LeadingKeys": "false" }, "StringEquals": { "dynamodb:EnclosingOperation": "TransactWriteItems" } }
+      "Action": "dynamodb:ConditionCheckItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMPanelLabelNinjaOfficeApprovals",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "DM-SOFT#193624"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        },
+        "StringEquals": {
+          "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+      }
+    },
+    {
+      "Sid": "GetItemStoreRole",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/paneldelivery_users",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "crats"
+          ],
+          "dynamodb:Attributes": [
+            "group",
+            "user_id",
+            "store_id",
+            "superadmin",
+            "pos"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false",
+          "dynamodb:Attributes": "false"
+        }
+      }
+    },
+    {
+      "Sid": "ConditionCheckItemStoreRole",
+      "Effect": "Allow",
+      "Action": "dynamodb:ConditionCheckItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/paneldelivery_users",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "crats"
+          ],
+          "dynamodb:Attributes": [
+            "group",
+            "user_id",
+            "store_id",
+            "superadmin",
+            "pos"
+          ]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false",
+          "dynamodb:Attributes": "false"
+        },
+        "StringEquals": {
+          "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+      }
     },
     {
       "Sid": "ReadWorkforceEnrollment",

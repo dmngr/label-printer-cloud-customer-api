@@ -16,7 +16,7 @@ interface Sdk {
   TransactWriteItemsCommand: new (input: object) => unknown;
 }
 let runtime: { sdk: Sdk; client: InstanceType<Sdk["DynamoDBClient"]> } | undefined;
-function storage() {
+export function enrollmentStorage() {
   if (!runtime) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const sdk = require("@aws-sdk/client-dynamodb") as Sdk;
@@ -33,7 +33,7 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     private readonly tokenTable: string,
   ) {}
   private async list(partition: string, projection: string): Promise<Item[]> {
-    const { sdk, client } = storage();
+    const { sdk, client } = enrollmentStorage();
     let cursor: Item | undefined;
     const items: Item[] = [];
     do {
@@ -60,7 +60,7 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     return (await this.list("CONSENT#" + group, "InstallationId,Generation,StoreCode,ServerId")).map(identity);
   }
   private async get(partition: string, id: string, projection: string) {
-    const { sdk, client } = storage();
+    const { sdk, client } = enrollmentStorage();
     return (
       await client.send(
         new sdk.GetItemCommand({
@@ -71,45 +71,6 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
         }),
       )
     ).Item;
-  }
-  async approveOffice(request: string, member: string, subject: string, expires: number) {
-    return this.writeOffice(request, member, subject, expires);
-  }
-  async revokeOffice(request: string, member: string, subject: string) {
-    return this.writeOffice(request, member, subject);
-  }
-  private async writeOffice(request: string, member: string, subject: string, expires?: number) {
-    const condition =
-      expires === undefined
-        ? {
-            ConditionExpression: "ParentMember = :member AND SubjectId = :subject",
-            ExpressionAttributeValues: { ":member": { S: member }, ":subject": { S: subject } },
-          }
-        : { ConditionExpression: "attribute_not_exists(PartitionKey)" };
-    return this.transact([
-      { ConditionCheck: this.membership("crats", member) },
-      {
-        Put: {
-          TableName: this.table,
-          ...condition,
-          Item: {
-            PartitionKey: { S: "OFFICE#crats" },
-            InstallationId: { S: request },
-            ParentMember: { S: member },
-            SubjectId: { S: subject },
-            ExpiresAt: { N: String(Number(request.split(".")[1]) + 900) },
-            ...(expires === undefined ? {} : { SessionUntil: { N: String(expires) } }),
-          },
-        },
-      },
-    ]);
-  }
-  async officeSession(request: string) {
-    const row = await this.get("OFFICE#crats", request, "ParentMember,SessionUntil");
-    const member = row?.ParentMember?.S;
-    const expires = Number(row?.SessionUntil?.N);
-    if (!member || !/^[a-f0-9]{64}$/.test(member) || !Number.isSafeInteger(expires)) return undefined;
-    return { member, expires };
   }
   async grant(group: string, store: string, subject: string): Promise<TechnicianGrant | undefined> {
     const row = await this.get(
@@ -162,7 +123,7 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     );
   }
   private async transact(items: object[]) {
-    const { sdk, client } = storage();
+    const { sdk, client } = enrollmentStorage();
     try {
       await client.send(new sdk.TransactWriteItemsCommand({ TransactItems: items }));
       return true;
@@ -286,7 +247,7 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     now: number,
     technician?: { grant: TechnicianGrant; expires: number },
   ): Promise<boolean> {
-    const { sdk, client } = storage();
+    const { sdk, client } = enrollmentStorage();
     const start = Date.now();
     const membership = this.membership(group, actor);
     const id = { S: target.installationId };
