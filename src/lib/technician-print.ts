@@ -4,16 +4,15 @@ import type { DeviceRecord } from "../types";
 import { parseSharedPrintRequest, PrintRequestError, templateFingerprint } from "./shared-print-request";
 import { PrintRequestStore } from "../storage/print-request-store";
 import type { DynamoCustomerApiStore } from "../storage/dynamo-store";
-import type { InstallationEnrollments } from "../storage/installation-enrollments";
+export type PrintTarget = Pick<TechnicianGrant, "group" | "store" | "installation" | "subject">;
 
 const fail = (status: number, error: string) => ({ status, body: { error } });
 export class CommissioningPrint {
   constructor(
     private readonly db: DynamoCustomerApiStore,
     private readonly prints: PrintRequestStore,
-    private readonly directory: InstallationEnrollments,
   ) {}
-  private id(g: TechnicianGrant) {
+  private id(g: PrintTarget) {
     return (
       "commissioning-" +
       createHash("sha256")
@@ -21,7 +20,7 @@ export class CommissioningPrint {
         .digest("hex")
     );
   }
-  async status(g: TechnicianGrant, d: DeviceRecord) {
+  async status(g: PrintTarget, d: DeviceRecord) {
     const receipt = await this.prints.commissioningReceipt(g.group, this.id(g), d.deviceCode);
     if (!receipt) return { status: 200, body: { status: "unsent" } };
     const command = await this.db.getDeviceCommandById(receipt.id);
@@ -30,7 +29,14 @@ export class CommissioningPrint {
       body: { status: command?.deviceCode === d.deviceCode ? command.status : "accepted", id: receipt.id, printRequestId: receipt.printRequestId },
     };
   }
-  async submit(g: TechnicianGrant, d: DeviceRecord, value: unknown, expires: number) {
+  async submit(
+    g: PrintTarget,
+    d: DeviceRecord,
+    value: unknown,
+    expires: number,
+    conditions: () => object[],
+    source: "technician" | "panel-office" = "technician",
+  ) {
     if (
       !value ||
       typeof value !== "object" ||
@@ -57,10 +63,10 @@ export class CommissioningPrint {
         d,
         job,
         () => this.db.getNextDeviceCommandId(),
-        "technician:" + g.subject.slice(0, 16),
+        source + ":" + g.subject.slice(0, 16),
         () => {
           if (Date.now() >= deadline) throw new PrintRequestError(409, "print_request_expired");
-          return this.directory.printConditions(g);
+          return conditions();
         },
       );
       return { status: 200, body: { status: receipt.status, id: receipt.id, printRequestId: receipt.printRequestId } };

@@ -20,13 +20,10 @@ test("browser can only record consents in the dedicated table as part of a trans
     }
   }
   const office = policies.filter(s => s.Sid.endsWith("OfficeBrowserApproval"));
-  assert.deepEqual(office.map(s => s.Action).sort(), ["dynamodb:GetItem", "dynamodb:PutItem"]);
-  for (const statement of office) {
-    assert.equal(statement.Effect, "Allow");
-    assert.deepEqual(statement.Condition["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"], ["OFFICE#crats"]);
-    assert.equal(statement.Condition.Null["dynamodb:LeadingKeys"], "false");
-    if (statement.Action === "dynamodb:PutItem") assert.equal(statement.Condition.StringEquals["dynamodb:EnclosingOperation"], "TransactWriteItems");
-  }
+  assert.deepEqual(office, []);
+  const panel = read("../infra/customer-api-execution-policy.json").Statement.filter(s => s.Resource?.endsWith?.("/DMPanelLabelNinjaOfficeApprovals"));
+  assert.deepEqual(panel.map(s=>s.Action).sort(), ["dynamodb:ConditionCheckItem","dynamodb:GetItem"]);
+  assert.ok(panel.every(s => s.Condition["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"].join() === "DM-SOFT#193624"));
   const customer = policies.filter(s => !workforce.includes(s) && !office.includes(s));
   assert.equal(customer.length, 3);
   const member = read("../infra/customer-api-execution-policy.json").Statement.find(s => s.Sid === "CheckEnrollmentMembership");
