@@ -2,6 +2,75 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "InvokeSystemsActivation",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:eu-west-1:787324535455:function:label-printer-cloud-panel-activation"
+    },
+    {
+      "Sid": "GetItemPanelActivationRequest",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "PANEL-ACTIVATION#crats#193624"
+          ],
+          "dynamodb:Attributes": [
+            "PartitionKey",
+            "InstallationId",
+            "RequestId",
+            "RequestedBy",
+            "Generation",
+            "StoreCode",
+            "ServerId",
+            "ComputerName",
+            "RequestedAt",
+            "ExpiresAt"
+          ]
+        },
+        "StringEqualsIfExists": { "dynamodb:Select": "SPECIFIC_ATTRIBUTES" },
+        "Null": {
+          "dynamodb:LeadingKeys": "false",
+          "dynamodb:Attributes": "false"
+        }
+      }
+    },
+    {
+      "Sid": "UpdateItemPanelActivationRequest",
+      "Effect": "Allow",
+      "Action": "dynamodb:UpdateItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "PANEL-ACTIVATION#crats#193624"
+          ],
+          "dynamodb:Attributes": [
+            "PartitionKey",
+            "InstallationId",
+            "RequestId",
+            "RequestedBy",
+            "Generation",
+            "StoreCode",
+            "ServerId",
+            "ComputerName",
+            "RequestedAt",
+            "ExpiresAt"
+          ]
+        },
+        "StringEqualsIfExists": { "dynamodb:ReturnValues": "NONE" },
+        "Null": {
+          "dynamodb:LeadingKeys": "false",
+          "dynamodb:Attributes": "false"
+        },
+        "StringEquals": {
+          "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+      }
+    },
+    {
       "Sid": "ReadDelegatedPanelIntegrationCredential",
       "Effect": "Allow",
       "Action": "ssm:GetParameter",
