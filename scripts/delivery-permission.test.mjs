@@ -4,7 +4,7 @@ import test from "node:test";
 
 test("delivery fences and inbox writes stay on their exact tables", () => {
   const policy = JSON.parse(fs.readFileSync(new URL("../infra/customer-api-execution-policy.json", import.meta.url)));
-  const fences = policy.Statement.filter(statement => !["CheckEnrollmentState","CheckEnrollmentMembership","ConditionCheckItemOfficeSession","ConditionCheckItemStoreRole"].includes(statement.Sid) && [statement.Action].flat().includes("dynamodb:ConditionCheckItem"));
+  const fences = policy.Statement.filter(statement => !["CheckEnrollmentState","CheckEnrollmentMembership","ConditionCheckItemOfficeSession","ConditionCheckItemStoreRole","ConditionCheckItemPanelSystemGrant"].includes(statement.Sid) && [statement.Action].flat().includes("dynamodb:ConditionCheckItem"));
   assert.equal(fences.length, 2);
   assert.deepEqual(fences.map(statement => statement.Resource).sort(), [
     "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudDevices",

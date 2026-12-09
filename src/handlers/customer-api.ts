@@ -67,7 +67,7 @@ if (typeof BigInt === "function" && !BigInt.prototype.toJSON) {
 
 import { enrollmentRoute } from "../lib/installation-enrollments";
 import { InstallationEnrollments } from "../storage/installation-enrollments";
-import type { APIGatewayProxyHandlerV2, LambdaFunctionURLEvent } from "aws-lambda";
+import type { APIGatewayProxyEvent, APIGatewayProxyHandlerV2, LambdaFunctionURLEvent } from "aws-lambda";
 
 import { loadOptions, type CustomerApiOptions } from "../config";
 import { PrintRequestStore } from "../storage/print-request-store";
@@ -1135,6 +1135,11 @@ async function handleGetCommandDetail(store: DynamoCustomerApiStore, device: Dev
 }
 
 export const handler: APIGatewayProxyHandlerV2 = async (event, context) => {
+  // REST events arrive from the authenticated DM Panel gateway. Function URLs use v2.
+  if ("httpMethod" in event && !("version" in event)) {
+    const { handlePanelStore } = await import("../lib/panel-store-http");
+    return handlePanelStore(event as unknown as APIGatewayProxyEvent);
+  }
   const fnEvent = event as LambdaFunctionURLEvent;
   const awsRequestId = context?.awsRequestId;
   const invocationContext = {
