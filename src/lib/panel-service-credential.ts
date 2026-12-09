@@ -7,25 +7,20 @@ interface Parameter {
   Type?: string;
   Value?: string;
 }
-async function readParameter(): Promise<Parameter | undefined> {
+async function readParameter(name: string): Promise<Parameter | undefined> {
   // AWS Lambda's Node runtime supplies SDK v3, as for the other storage clients.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const sdk = require("@aws-sdk/client-ssm") as {
     SSMClient: new (options: object) => { send(command: unknown): Promise<{ Parameter?: Parameter }> };
     GetParameterCommand: new (input: { Name: string; WithDecryption: boolean }) => unknown;
   };
-  return (await new sdk.SSMClient({}).send(new sdk.GetParameterCommand({ Name: panelCredentialName, WithDecryption: true }))).Parameter;
+  return (await new sdk.SSMClient({}).send(new sdk.GetParameterCommand({ Name: name, WithDecryption: true }))).Parameter;
 }
 
-export async function panelGrantReference(read = readParameter): Promise<string | undefined> {
+export async function panelGrantReference(read = readParameter, name = panelCredentialName): Promise<string | undefined> {
   try {
-    const parameter = await read();
-    if (
-      parameter?.Name !== panelCredentialName ||
-      parameter.Type !== "SecureString" ||
-      !/^ln-system-v1\.[A-Za-z0-9_-]{32,200}$/.test(parameter.Value ?? "")
-    )
-      return;
+    const parameter = await read(name);
+    if (parameter?.Name !== name || parameter.Type !== "SecureString" || !/^ln-system-v1\.[A-Za-z0-9_-]{32,200}$/.test(parameter.Value ?? "")) return;
     return sha256Hex(parameter.Value);
   } catch (error) {
     if ((error as { name?: string }).name === "ParameterNotFound") return;

@@ -4,12 +4,10 @@ import { pilot, type PanelActor } from "../lib/panel-office";
 export const gateway = "tp61myc63b";
 export const systemId = "dm-panel-kds-" + gateway;
 export const grantsTable = "DMLabelPrinterCloudSystemsGrants";
-const connectScope = "commission:kds:" + pilot.installation;
-const printScope = "commission:test-print:" + pilot.installation;
 const grantsProjection = "SystemId,#grp,StoreCodes,Scopes,Enabled,Revision,ExpiresAtUtc";
 const str = (S: string) => ({ S });
 const num = (n: number) => ({ N: String(n) });
-const key = (prefix: string) => ({ PartitionKey: str(prefix + "#" + pilot.group), InstallationId: str(pilot.installation) });
+export type PanelTarget = Pick<typeof pilot, "group" | "store" | "server" | "hostname" | "installation">;
 
 export interface PanelSession extends PanelActor {
   revision: number;
@@ -17,62 +15,81 @@ export interface PanelSession extends PanelActor {
   scope: string;
 }
 
+export async function panelDelegation(group: string, store: string, grantHash: string, now: number) {
+  const { sdk, client } = enrollmentStorage();
+  const response = await client.send(
+    new sdk.GetItemCommand({
+      TableName: grantsTable,
+      Key: { TokenHash: str(grantHash) },
+      ConsistentRead: true,
+      ProjectionExpression: grantsProjection,
+      ExpressionAttributeNames: { "#grp": "Group" },
+    }),
+  );
+  const row = response.Item;
+  const stores = (row?.StoreCodes as { L?: { S?: string }[] } | undefined)?.L;
+  const scopes = row?.Scopes?.L?.map(value => value.S);
+  const revision = Number(row?.Revision?.N),
+    expiry = row?.ExpiresAtUtc?.S ?? "";
+  const until = Math.floor(Date.parse(expiry) / 1000);
+  if (
+    !row ||
+    row.Enabled?.BOOL !== true ||
+    row.SystemId?.S !== systemId ||
+    row.Group?.S !== group ||
+    stores?.length !== 1 ||
+    stores[0].S !== store ||
+    !scopes ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1 ||
+    !Number.isSafeInteger(until) ||
+    until <= now ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(expiry)
+  )
+    return;
+  return { scopes, revision, until };
+}
+
 export class PanelStoreDirectory {
   readonly offer: InstallationEnrollments["offer"];
   constructor(
     private readonly table: string,
     directory: InstallationEnrollments,
+    private readonly target: PanelTarget = pilot,
+    private readonly authorityKind: "panel-store-v1" | "panel-inventory-v1" | "panel-chain-v1" = "panel-store-v1",
   ) {
     this.offer = directory.offer.bind(directory);
+  }
+
+  private key(prefix: string) {
+    return { PartitionKey: str(prefix + "#" + this.target.group), InstallationId: str(this.target.installation) };
   }
 
   async authorize(user: string, grantHash: string, printing: boolean, now: number): Promise<PanelSession | undefined> {
     const { sdk, client } = enrollmentStorage();
     const [grant, role] = await Promise.all([
-      client.send(
-        new sdk.GetItemCommand({
-          TableName: grantsTable,
-          Key: { TokenHash: str(grantHash) },
-          ConsistentRead: true,
-          ProjectionExpression: grantsProjection,
-          ExpressionAttributeNames: { "#grp": "Group" },
-        }),
-      ),
+      panelDelegation(this.target.group, this.target.store, grantHash, now),
       client.send(
         new sdk.GetItemCommand({
           TableName: "paneldelivery_users",
-          Key: { group: str(pilot.group), user_id: str(user) },
+          Key: { group: str(this.target.group), user_id: str(user) },
           ConsistentRead: true,
           ProjectionExpression: "store_id,superadmin,pos",
         }),
       ),
     ]);
-    const row = grant.Item;
-    const stores = (row?.StoreCodes as { L?: { S?: string }[] } | undefined)?.L;
-    const scopes = (row?.Scopes as { L?: { S?: string }[] } | undefined)?.L;
-    const scope = printing ? printScope : connectScope;
-    const revision = Number(row?.Revision?.N);
-    const expiry = row?.ExpiresAtUtc?.S ?? "";
-    const until = Math.floor(Date.parse(expiry) / 1000);
+    const exact =
+      (printing ? "commission:test-print:" : this.authorityKind === "panel-chain-v1" ? "commission:unassigned:" : "commission:kds:") +
+      this.target.installation;
+    const scope = !printing && this.authorityKind === "panel-chain-v1" && !grant?.scopes.includes(exact) ? "commission:unassigned" : exact;
     if (
-      !row ||
-      row.Enabled?.BOOL !== true ||
-      row.SystemId?.S !== systemId ||
-      row.Group?.S !== pilot.group ||
-      stores?.length !== 1 ||
-      stores[0].S !== pilot.store ||
-      !scopes?.some(v => v.S === scope) ||
-      !Number.isSafeInteger(revision) ||
-      revision < 1 ||
-      !Number.isSafeInteger(until) ||
-      until <= now ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(expiry) ||
-      role.Item?.store_id?.S !== pilot.store ||
+      !grant?.scopes.includes(scope) ||
+      role.Item?.store_id?.S !== this.target.store ||
       role.Item.superadmin?.BOOL !== true ||
       (role.Item.pos && role.Item.pos.BOOL !== false)
     )
       return;
-    return { user, expires: Math.min(until, now + 120), grantHash, revision, scope };
+    return { user, expires: Math.min(grant.until, now + 120), grantHash, revision: grant.revision, scope };
   }
 
   conditions(a: PanelSession) {
@@ -87,8 +104,8 @@ export class PanelStoreDirectory {
           ExpressionAttributeValues: {
             ":yes": { BOOL: true },
             ":sys": str(systemId),
-            ":g": str(pilot.group),
-            ":stores": { L: [str(pilot.store)] },
+            ":g": str(this.target.group),
+            ":stores": { L: [str(this.target.store)] },
             ":scope": str(a.scope),
             ":rev": num(a.revision),
             ":now": str(new Date().toISOString().slice(0, 19) + "Z"),
@@ -98,9 +115,9 @@ export class PanelStoreDirectory {
       {
         ConditionCheck: {
           TableName: "paneldelivery_users",
-          Key: { group: str(pilot.group), user_id: str(a.user) },
+          Key: { group: str(this.target.group), user_id: str(a.user) },
           ConditionExpression: "store_id=:store AND superadmin=:yes AND (attribute_not_exists(pos) OR pos=:no)",
-          ExpressionAttributeValues: { ":store": str(pilot.store), ":yes": { BOOL: true }, ":no": { BOOL: false } },
+          ExpressionAttributeValues: { ":store": str(this.target.store), ":yes": { BOOL: true }, ":no": { BOOL: false } },
         },
       },
     ];
@@ -112,7 +129,7 @@ export class PanelStoreDirectory {
       await client.send(
         new sdk.GetItemCommand({
           TableName: this.table,
-          Key: key("CONSENT"),
+          Key: this.key("CONSENT"),
           ConsistentRead: true,
           ProjectionExpression: "Generation,AuthorityKind,StoreCode,ServerId,PanelUserId,IntegrationHash,GrantRevision,ExpiresAt,DispatchedAt",
         }),
@@ -120,10 +137,10 @@ export class PanelStoreDirectory {
     ).Item;
     return (
       row?.Generation?.S === generation &&
-      row.StoreCode?.S === pilot.store &&
-      row.ServerId?.S === pilot.server &&
+      row.StoreCode?.S === this.target.store &&
+      row.ServerId?.S === this.target.server &&
       (!!row.DispatchedAt?.N ||
-        (row.AuthorityKind?.S === "panel-store-v1" &&
+        (row.AuthorityKind?.S === this.authorityKind &&
           row.PanelUserId?.S === a.user &&
           row.IntegrationHash?.S === a.grantHash &&
           Number(row.GrantRevision?.N) === a.revision &&
@@ -134,22 +151,42 @@ export class PanelStoreDirectory {
   async connect(a: PanelSession, generation: string) {
     const { sdk, client } = enrollmentStorage();
     const now = Math.floor(Date.now() / 1000);
-    if (a.scope !== connectScope || a.expires <= now) return false;
+    const chain = this.authorityKind === "panel-chain-v1";
+    if (
+      (a.scope !== (chain ? "commission:unassigned:" : "commission:kds:") + this.target.installation &&
+        !(chain && a.scope === "commission:unassigned")) ||
+      a.expires <= now
+    )
+      return false;
     try {
       await client.send(
         new sdk.TransactWriteItemsCommand({
           TransactItems: [
             ...this.conditions(a),
+            ...(chain
+              ? [
+                  {
+                    ConditionCheck: {
+                      TableName: this.table,
+                      Key: { PartitionKey: str("LABEL-ALLOCATION#" + this.target.installation), InstallationId: str("ACTIVE") },
+                      ConditionExpression: "attribute_not_exists(PartitionKey)",
+                    },
+                  },
+                ]
+              : []),
             {
               ConditionCheck: {
                 TableName: this.table,
-                Key: key("OFFER"),
-                ConditionExpression: "Generation=:gen AND StoreCode=:store AND ServerId=:server AND ComputerName=:host AND ExpiresAt>:now",
+                Key: this.key(chain ? "UNASSIGNED" : "OFFER"),
+                ConditionExpression:
+                  "Generation=:gen AND " +
+                  (chain ? "attribute_not_exists(StoreCode)" : "StoreCode=:store") +
+                  " AND ServerId=:server AND ComputerName=:host AND ExpiresAt>:now",
                 ExpressionAttributeValues: {
                   ":gen": str(generation),
-                  ":store": str(pilot.store),
-                  ":server": str(pilot.server),
-                  ":host": str(pilot.hostname),
+                  ...(!chain && { ":store": str(this.target.store) }),
+                  ":server": str(this.target.server),
+                  ":host": str(this.target.hostname),
                   ":now": num(now),
                 },
               },
@@ -158,20 +195,23 @@ export class PanelStoreDirectory {
               Put: {
                 TableName: this.table,
                 Item: {
-                  ...key("CONSENT"),
-                  AuthorityKind: str("panel-store-v1"),
+                  ...this.key("CONSENT"),
+                  AuthorityKind: str(this.authorityKind),
+                  ...(chain && { CommissionScope: str(a.scope) }),
                   Generation: str(generation),
                   PanelUserId: str(a.user),
                   IntegrationHash: str(a.grantHash),
                   GrantRevision: num(a.revision),
-                  StoreCode: str(pilot.store),
-                  ServerId: str(pilot.server),
+                  StoreCode: str(this.target.store),
+                  ServerId: str(this.target.server),
                   RequestedAt: num(now),
                   ExpiresAt: num(a.expires),
                 },
                 ConditionExpression:
-                  "attribute_not_exists(PartitionKey) OR (attribute_not_exists(DispatchedAt) AND (Generation<>:gen OR ExpiresAt<=:now))",
-                ExpressionAttributeValues: { ":gen": str(generation), ":now": num(now) },
+                  "attribute_not_exists(PartitionKey) OR (attribute_not_exists(DispatchedAt) AND " +
+                  (chain ? "ExpiresAt<=:now" : "(Generation<>:gen OR ExpiresAt<=:now)") +
+                  ")",
+                ExpressionAttributeValues: { ...(!chain && { ":gen": str(generation) }), ":now": num(now) },
               },
             },
           ],

@@ -2,6 +2,23 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadManagedChainOffer",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
+      "Condition": {
+        "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["UNASSIGNED#*"] },
+        "ForAllValues:StringEquals": { "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt", "SeenAt", "ExternalIp", "LocalIps"] },
+        "Null": { "dynamodb:Attributes": "false", "dynamodb:LeadingKeys": "false" }
+      }
+    },
+    {
+      "Sid": "VerifyCurrentManagedChain",
+      "Effect": "Allow",
+      "Action": "lambda:InvokeFunction",
+      "Resource": "arn:aws:lambda:eu-west-1:787324535455:function:label-printer-cloud-private-installation-verifier"
+    },
+    {
       "Sid": "InvokeSystemsActivation",
       "Effect": "Allow",
       "Action": "lambda:InvokeFunction",
@@ -257,11 +274,12 @@
         "ForAllValues:StringLike": {
           "dynamodb:LeadingKeys": [
             "OFFER#*",
+            "UNASSIGNED#*",
             "CONSENT#*"
           ]
         },
         "ForAllValues:StringEquals": {
-          "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt"]
+          "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt", "SeenAt", "ExternalIp", "LocalIps", "DispatchedAt"]
         },
         "Null": {
           "dynamodb:LeadingKeys": "false",
@@ -277,7 +295,9 @@
       "Condition": {
         "ForAllValues:StringLike": {
           "dynamodb:LeadingKeys": [
+            "LABEL-ALLOCATION#*",
             "OFFER#*",
+            "UNASSIGNED#*",
             "CONSENT#*",
             "TECH#*"
           ]

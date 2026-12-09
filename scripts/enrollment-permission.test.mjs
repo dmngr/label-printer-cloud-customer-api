@@ -7,6 +7,10 @@ test("browser can only record consents in the dedicated table as part of a trans
   const policies = read("../infra/customer-api-execution-policy.json").Statement.filter(s =>
     s.Resource?.endsWith?.("/DMLabelPrinterCloudEnrollments"),
   );
+  const chainRead = policies.find(s => s.Sid === "ReadManagedChainOffer");
+  assert.equal(chainRead.Action, "dynamodb:GetItem");
+  assert.deepEqual(chainRead.Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"], ["UNASSIGNED#*"]);
+  for (const attr of ["SourceKey","NodeId","HardwareUuid","PublicKey","ManagedKeyId"]) assert.ok(!chainRead.Condition["ForAllValues:StringEquals"]["dynamodb:Attributes"].includes(attr));
   const workforce = policies.filter(s => s.Sid.includes("Workforce"));
   assert.equal(workforce.length, 2);
   for (const statement of workforce) {
@@ -31,7 +35,7 @@ test("browser can only record consents in the dedicated table as part of a trans
     assert.equal(statement.Condition.Null['dynamodb:LeadingKeys'], 'false');
     if (statement.Action === 'dynamodb:UpdateItem') assert.equal(statement.Condition.StringEquals['dynamodb:EnclosingOperation'], 'TransactWriteItems');
   }
-  const customer = policies.filter(s => !workforce.includes(s) && !office.includes(s) && !activation.includes(s));
+  const customer = policies.filter(s => s !== chainRead && !workforce.includes(s) && !office.includes(s) && !activation.includes(s));
   assert.equal(customer.length, 3);
   const member = read("../infra/customer-api-execution-policy.json").Statement.find(s => s.Sid === "CheckEnrollmentMembership");
   assert.equal(member.Action, "dynamodb:ConditionCheckItem");
@@ -44,7 +48,7 @@ test("browser can only record consents in the dedicated table as part of a trans
     assert.equal(condition.Null["dynamodb:LeadingKeys"], "false");
     assert.deepEqual(
       condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"],
-      statement.Action === "dynamodb:PutItem" ? ["CONSENT#*"] : statement.Action === "dynamodb:ConditionCheckItem" ? ["OFFER#*","CONSENT#*","TECH#*"] : ["OFFER#*", "CONSENT#*"],
+      statement.Action === "dynamodb:PutItem" ? ["CONSENT#*"] : statement.Action === "dynamodb:ConditionCheckItem" ? ["LABEL-ALLOCATION#*", "OFFER#*", "UNASSIGNED#*", "CONSENT#*", "TECH#*"] : ["OFFER#*", "UNASSIGNED#*", "CONSENT#*"],
     );
     if (statement.Action !== "dynamodb:Query") assert.equal(condition.StringEquals["dynamodb:EnclosingOperation"], "TransactWriteItems");
   }

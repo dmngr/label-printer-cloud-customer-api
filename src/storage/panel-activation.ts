@@ -10,6 +10,21 @@ const key = (partition: string) => ({ PartitionKey: { S: partition }, Installati
 const roleKey = (user: string) => ({ group: { S: pilot.group }, user_id: { S: user } });
 const generationPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
+export async function panelStoreAdmin(group: string, store: string, user: string) {
+  const { sdk, client } = enrollmentStorage();
+  const role = (
+    await client.send(
+      new sdk.GetItemCommand({
+        TableName: "paneldelivery_users",
+        Key: { group: { S: group }, user_id: { S: user } },
+        ConsistentRead: true,
+        ProjectionExpression: "store_id,superadmin,pos",
+      }),
+    )
+  ).Item;
+  return role?.store_id?.S === store && role.superadmin?.BOOL === true && (!role.pos || role.pos.BOOL === false);
+}
+
 export async function firstActivation(
   table: string,
   directory: Pick<InstallationEnrollments, "offer">,
@@ -20,18 +35,7 @@ export async function firstActivation(
 ) {
   if (action !== "preview" && action !== "activate") return panelReply(503, { error: "panel_integration_unconfigured" });
   const { sdk, client } = enrollmentStorage();
-  const role = (
-    await client.send(
-      new sdk.GetItemCommand({
-        TableName: "paneldelivery_users",
-        Key: roleKey(user),
-        ConsistentRead: true,
-        ProjectionExpression: "store_id,superadmin,pos",
-      }),
-    )
-  ).Item;
-  if (role?.store_id?.S !== pilot.store || role.superadmin?.BOOL !== true || (role.pos && role.pos.BOOL !== false))
-    return panelReply(403, { error: "panel_access_required" });
+  if (!(await panelStoreAdmin(pilot.group, pilot.store, user))) return panelReply(403, { error: "panel_access_required" });
   const offer = await directory.offer(pilot.group, pilot.installation);
   const now = Math.floor(Date.now() / 1000);
   if (
