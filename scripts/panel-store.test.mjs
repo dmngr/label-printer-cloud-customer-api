@@ -184,8 +184,16 @@ test("store first activation is a generation-pinned non-authorizing request, sep
         assert.equal(update.Key.PartitionKey.S, activationPartition);
         assert.equal(update.Key.InstallationId.S, pilot.installation);
         assert.equal(values[":user"].S, "store-admin");
-        row = { ...update.Key, RequestId: values[":id"], RequestedBy: values[":user"], Generation: values[":gen"],
-          StoreCode: values[":store"], ServerId: values[":server"], ComputerName: values[":host"], ExpiresAt: values[":expiry"] };
+        row = {
+          ...update.Key,
+          RequestId: values[":id"],
+          RequestedBy: values[":user"],
+          Generation: values[":gen"],
+          StoreCode: values[":store"],
+          ServerId: values[":server"],
+          ComputerName: values[":host"],
+          ExpiresAt: values[":expiry"],
+        };
         writes++;
         return {};
       },
@@ -222,4 +230,92 @@ test("first activation IAM permits only requests and invocation of the private o
   const update = policy.Statement.find(s => s.Sid === "UpdateItemPanelActivationRequest");
   assert.deepEqual(update.Condition["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"], ["PANEL-ACTIVATION#crats#193624"]);
   assert.equal(update.Condition.StringEquals["dynamodb:EnclosingOperation"], "TransactWriteItems");
+});
+
+test("inventory reads and actions are scoped to the verified Panel identity; IP is never an action selector", async () => {
+  const { storeCandidates } = require("../dist/lib/panel-orphans");
+  const e = request();
+  const confirm = async (token, group, store) => (token === "fixture" && group === "crats" && store === "193624" ? "store-admin" : null);
+  e.body = JSON.stringify({ action: "orphan-list" });
+  assert.equal((await panelStoreRequest(e, confirm)).store, "193624");
+  for (const body of [
+    { action: "orphan-list", group: "other" },
+    { action: "orphan-pair", generation: "stale", externalIp: "203.0.113.1" },
+    { action: "orphan-status", installationId: pilot.installation, storeCode: "303985" },
+  ]) {
+    e.body = JSON.stringify(body);
+    assert.equal((await panelStoreRequest(e, confirm)).error.statusCode, 400);
+  }
+  const offer = { installationId: pilot.installation, storeCode: "193624", hostname: "pc", serverId: "a", expiresAt: 200, externalIp: "203.0.113.1" };
+  assert.deepEqual(storeCandidates([offer, { ...offer, storeCode: "303985" }, { ...offer, expiresAt: 105 }], "193624", 100), [offer]);
+});
+
+test("the list exposes network addresses only for fresh unpaired devices in the active store", async t => {
+  const { panelOrphans } = require("../dist/lib/panel-orphans");
+  const activation = require("../dist/storage/panel-activation");
+  t.mock.method(activation, "panelStoreAdmin", async (_group, store, user) => store === "193624" && user === "operator");
+  t.mock.method(require("../dist/lib/panel-service-credential"), "panelGrantReference", async () => "f".repeat(64));
+  t.mock.method(require("../dist/storage/panel-store"), "panelDelegation", async () => ({
+    scopes: ["inventory:unpaired"],
+    revision: 1,
+    until: 2000000000,
+  }));
+  const now = Math.floor(Date.now() / 1000);
+  const a = {
+    installationId: pilot.installation,
+    storeCode: "193624",
+    serverId: "a",
+    hostname: "A",
+    generation: "g",
+    expiresAt: now + 60,
+    seenAt: now,
+    externalIp: "203.0.113.1",
+    localIps: ["192.168.10.2"],
+  };
+  const b = { ...a, installationId: "b", serverId: "b", hostname: "B", localIps: ["192.168.10.3"] };
+  const records = [
+    a,
+    b,
+    { ...a, installationId: "paired" },
+    { ...a, installationId: "other", storeCode: "303985" },
+    { ...b, installationId: "expired", expiresAt: now },
+  ];
+  const lookedUp = [];
+  const device = async id => {
+    lookedUp.push(id);
+    return id === "installation-paired" ? {} : null;
+  };
+  const directory = {
+    chainOffers: async group => {
+      assert.equal(group, "crats");
+      return ["owned", "transferred"].map(id => ({ ...a, storeCode: "", installationId: id, serverId: "label-ninja:" + id, hostname: id }));
+    },
+    chainOffer: async () => undefined,
+    confirmChain: async (_group, offer) => offer.installationId === "owned",
+    offers: async group => {
+      assert.equal(group, "crats");
+      return records;
+    },
+    pendingForStore: async () => new Set(["b"]),
+  };
+  const req = { action: "orphan-list", group: "crats", store: "193624", user: "operator" };
+  assert.equal((await panelOrphans({ ...req, user: "guest" }, "test", directory, device)).statusCode, 403);
+  assert.deepEqual(lookedUp, []);
+  const reply = await panelOrphans(req, "test", directory, device);
+  const items = JSON.parse(reply.body).items;
+  assert.deepEqual(
+    items.map(i => [i.hostname, i.localIps[0], i.status]),
+    [
+      ["A", "192.168.10.2", "available"],
+      ["B", "192.168.10.3", "requested"],
+      ["owned", "192.168.10.2", "available"],
+    ],
+  );
+  assert.deepEqual(
+    items.map(i => i.canPair),
+    [false, false, false],
+  );
+  const readOnly = await panelOrphans({ ...req, action: "orphan-pair", installationId: "b", generation: "g" }, "test", directory, device);
+  assert.equal(readOnly.statusCode, 403);
+  assert.ok(!lookedUp.includes("installation-other") && !lookedUp.includes("installation-expired"));
 });

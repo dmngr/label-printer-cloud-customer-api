@@ -1,3 +1,4 @@
+import { panelOrphans } from "./panel-orphans";
 import type { APIGatewayProxyEvent } from "aws-lambda";
 import { loadOptions } from "../config";
 import { DynamoCustomerApiStore } from "../storage/dynamo-store";
@@ -19,6 +20,7 @@ export async function handlePanelStore(event: APIGatewayProxyEvent) {
     const options = loadOptions();
     const directory = new InstallationEnrollments(table, options.customerTokensTableName);
     const store = new DynamoCustomerApiStore(options);
+    if (req.action.startsWith("orphan-")) return await panelOrphans(req, table, directory, code => store.getDevice(code));
     const db = new PanelStoreDirectory(table, directory);
     const authorize = async () => {
       const hash = await panelGrantReference();

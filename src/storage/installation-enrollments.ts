@@ -1,9 +1,10 @@
+import { isIP } from "node:net";
 import { randomUUID } from "node:crypto";
 import type { TechnicianDirectory, TechnicianGrant, TechnicianTarget } from "../lib/technician-enrollment";
 import type { TechnicianIdentity } from "../lib/technician-identity";
 import type { EnrollmentConsent, EnrollmentRepository, VerifiedInstallation } from "../lib/installation-enrollments";
 
-type Item = Record<string, { S?: string; N?: string; BOOL?: boolean }>;
+type Item = Record<string, { S?: string; N?: string; BOOL?: boolean; L?: { S?: string }[] }>;
 interface Output {
   Items?: Item[];
   Item?: Item;
@@ -25,7 +26,23 @@ export function enrollmentStorage() {
   return runtime;
 }
 function identity(item: Item): EnrollmentConsent {
-  return { installationId: item.InstallationId.S!, generation: item.Generation.S!, storeCode: item.StoreCode.S!, serverId: item.ServerId.S! };
+  return { installationId: item.InstallationId.S!, generation: item.Generation.S!, storeCode: item.StoreCode?.S ?? "", serverId: item.ServerId.S! };
+}
+const offerProjection = "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt,SeenAt,ExternalIp,LocalIps";
+function verifiedOffer(row: Item): VerifiedInstallation {
+  const localIps = row.LocalIps?.L?.map(a => a.S ?? "")
+    .filter(ip => isIP(ip))
+    .slice(0, 8);
+  const externalIp = row.ExternalIp?.S;
+  const seenAt = Number(row.SeenAt?.N);
+  return {
+    ...identity(row),
+    hostname: row.ComputerName.S!,
+    expiresAt: Number(row.ExpiresAt.N),
+    ...(externalIp && isIP(externalIp) && { externalIp }),
+    ...(localIps?.length && { localIps }),
+    ...(Number.isSafeInteger(seenAt) && { seenAt }),
+  };
 }
 export class InstallationEnrollments implements EnrollmentRepository, TechnicianDirectory {
   constructor(
@@ -53,8 +70,39 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     return items;
   }
   async offers(group: string): Promise<VerifiedInstallation[]> {
-    const rows = await this.list("OFFER#" + group, "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt");
-    return rows.map(row => ({ ...identity(row), hostname: row.ComputerName.S!, expiresAt: Number(row.ExpiresAt.N) }));
+    const rows = await this.list("OFFER#" + group, offerProjection);
+    return rows.map(verifiedOffer);
+  }
+  async chainOffers(group: string): Promise<VerifiedInstallation[]> {
+    return (await this.list("UNASSIGNED#" + group, offerProjection)).map(verifiedOffer);
+  }
+  async chainOffer(group: string, id: string) {
+    const row = await this.get("UNASSIGNED#" + group, id, offerProjection);
+    return row && verifiedOffer(row);
+  }
+  async confirmChain(group: string, offer: VerifiedInstallation) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const sdk = require("@aws-sdk/client-lambda") as {
+      LambdaClient: new (options: object) => { send(command: unknown): Promise<{ FunctionError?: string; Payload?: Uint8Array }> };
+      InvokeCommand: new (input: object) => unknown;
+    };
+    const result = await new sdk.LambdaClient({}).send(
+      new sdk.InvokeCommand({
+        FunctionName: "label-printer-cloud-private-installation-verifier",
+        InvocationType: "RequestResponse",
+        Payload: Buffer.from(
+          JSON.stringify({ operation: "confirm-managed-chain", group, installationId: offer.installationId, generation: offer.generation }),
+        ),
+      }),
+    );
+    if (result.FunctionError || !result.Payload) throw new Error("managed_verifier_unavailable");
+    return JSON.parse(Buffer.from(result.Payload).toString()).confirmed === true;
+  }
+  async pendingForStore(group: string, store: string, now: number): Promise<Set<string>> {
+    const rows = await this.list("CONSENT#" + group, "InstallationId,StoreCode,ExpiresAt,DispatchedAt");
+    return new Set(
+      rows.filter(row => row.StoreCode?.S === store && (row.DispatchedAt?.N || Number(row.ExpiresAt?.N) > now)).map(row => row.InstallationId.S!),
+    );
   }
   async consents(group: string): Promise<EnrollmentConsent[]> {
     return (await this.list("CONSENT#" + group, "InstallationId,Generation,StoreCode,ServerId")).map(identity);
@@ -101,8 +149,8 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     };
   }
   async offer(group: string, id: string) {
-    const row = await this.get("OFFER#" + group, id, "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt");
-    return row && { ...identity(row), hostname: row.ComputerName.S!, expiresAt: Number(row.ExpiresAt.N) };
+    const row = await this.get("OFFER#" + group, id, offerProjection);
+    return row && verifiedOffer(row);
   }
   async requested(grant: TechnicianGrant, o: VerifiedInstallation) {
     const row = await this.get(

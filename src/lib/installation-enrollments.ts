@@ -8,6 +8,9 @@ export interface VerifiedInstallation {
   serverId: string;
   hostname: string;
   expiresAt: number;
+  externalIp?: string;
+  localIps?: string[];
+  seenAt?: number;
 }
 export interface EnrollmentConsent {
   installationId: string;
