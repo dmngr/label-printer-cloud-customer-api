@@ -35,7 +35,7 @@ export class CommissioningPrint {
     value: unknown,
     expires: number,
     conditions: () => object[],
-    source: "technician" | "panel-office" = "technician",
+    source: "technician" | "panel-office" | "panel-store" = "technician",
   ) {
     if (
       !value ||

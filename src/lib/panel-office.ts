@@ -12,10 +12,12 @@ export const pilot = {
   installation: "e21d23cf-b9d7-47ad-a8d4-087cc48b71d5",
 };
 export const officePath = "/api/v1/me/office-session";
-export interface Approval {
-  request: string;
+export interface PanelActor {
   user: string;
   expires: number;
+}
+export interface Approval extends PanelActor {
+  request: string;
 }
 export interface OfficeStore {
   approval(request: string, now: number): Promise<Approval | undefined>;
@@ -23,10 +25,10 @@ export interface OfficeStore {
   requested(approval: Approval, generation: string): Promise<boolean>;
   connect(approval: Approval, generation: string): Promise<boolean>;
 }
-interface Actions {
+interface Actions<A extends PanelActor = Approval> {
   device(code: string): Promise<DeviceRecord | null>;
   status(g: PrintTarget, device: DeviceRecord): Promise<{ status: number; body: object }>;
-  print(g: PrintTarget, device: DeviceRecord, job: object, expires: number, approval: Approval): Promise<{ status: number; body: object }>;
+  print(g: PrintTarget, device: DeviceRecord, job: object, expires: number, approval: A): Promise<{ status: number; body: object }>;
 }
 const error = (status: number, message: string) => ({ status, body: { error: message } });
 export async function panelOffice(
@@ -50,6 +52,17 @@ export async function panelOffice(
   if (!a || a.request !== request || a.expires <= now || a.expires > +match[1] + 900) return error(401, "office_approval_required");
   if (path === officePath && !body)
     return { status: 200, body: { group: pilot.group, store: pilot.store, hostname: pilot.hostname, expires: a.expires } };
+  return panelDeviceAction(path, body, a, db, actions, now);
+}
+
+// Both authenticated entry points share device identity, offer and one-print semantics.
+export async function panelDeviceAction<A extends PanelActor>(
+  path: string, body: string | undefined, a: A,
+  db: { offer: OfficeStore["offer"]; requested(a: A, generation: string): Promise<boolean>; connect(a: A, generation: string): Promise<boolean> },
+  actions: Actions<A>, now: number,
+) {
+  if (!["/preview", "/connect", "/test-status", "/test-print"].some(suffix => path === officePath + suffix))
+    return error(403, "unknown_device_action");
   let generation: string | undefined;
   if (path === officePath + "/connect") {
     let input;

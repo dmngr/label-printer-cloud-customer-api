@@ -1,5 +1,7 @@
 # Technician CLI
 
+For the store-supervisor workflow, see [Connect a KDS from DM Panel](panel-kds.md).
+
 Run Node.js 24 and `cloudflared` on the technician’s workstation. All device actions use the installed Windows background client. Keep the kitchen screen available throughout.
 
 ## Configure the service

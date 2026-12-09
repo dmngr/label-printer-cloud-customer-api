@@ -2,6 +2,61 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ReadDelegatedPanelIntegrationCredential",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:eu-west-1:787324535455:parameter/label-ninja/integrations/dm-panel/crats/193624/credential"
+    },
+    {
+      "Sid": "ConditionCheckItemPanelSystemGrant",
+      "Effect": "Allow",
+      "Action": "dynamodb:ConditionCheckItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudSystemsGrants",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:Attributes": [
+            "TokenHash",
+            "Enabled",
+            "SystemId",
+            "Group",
+            "StoreCodes",
+            "Scopes",
+            "Revision",
+            "ExpiresAtUtc"
+          ]
+        },
+        "Null": {
+          "dynamodb:Attributes": "false"
+        },
+        "StringEquals": {
+          "dynamodb:EnclosingOperation": "TransactWriteItems"
+        }
+      }
+    },
+    {
+      "Sid": "GetItemPanelSystemGrant",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudSystemsGrants",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:Attributes": [
+            "TokenHash",
+            "Enabled",
+            "SystemId",
+            "Group",
+            "StoreCodes",
+            "Scopes",
+            "Revision",
+            "ExpiresAtUtc"
+          ]
+        },
+        "Null": {
+          "dynamodb:Attributes": "false"
+        }
+      }
+    },
+    {
       "Sid": "GetItemOfficeSession",
       "Effect": "Allow",
       "Action": "dynamodb:GetItem",
