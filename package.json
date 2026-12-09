@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node scripts/verify-delivery-contract.mjs && npm run build && node --no-experimental-require-module --test dist/test/*.test.js scripts/*.test.mjs",
     "deploy:prod": "npm run package:prod && node scripts/deploy-prod.mjs",
-    "deploy:prod:check": "lambda-upload deploy-prod dm --check --no-fix --assume-runtime nodejs24.x",
+    "deploy:prod:check": "node scripts/role-policy.mjs && lambda-upload deploy-prod dm --check --no-fix --assume-runtime nodejs24.x",
     "deploy:prod:upgrade": "npm run deploy:prod",
     "build": "tsc -p tsconfig.json",
     "postbuild": "node -e \"require('node:fs').copyFileSync('src/lib/load-jose.js', 'dist/lib/load-jose.js')\"",
