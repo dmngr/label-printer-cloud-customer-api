@@ -1,3 +1,4 @@
+import { rolePolicyDocument } from "./role-policy.mjs";
 import { createFrozenAws } from "./frozen-aws.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -126,7 +127,7 @@ function assertExclusiveAndUnmanaged(role) {
   }
 }
 
-function ensureRole() {
+function ensureRole(policyFile) {
   let role = getRole();
   if (!role) {
     aws([
@@ -155,7 +156,7 @@ function ensureRole() {
       "--policy-name",
       POLICY_NAME,
       "--policy-document",
-      fileArgument("file://", executionPolicyPath),
+      fileArgument("file://", policyFile),
     ],
     { json: false },
   );
@@ -221,6 +222,7 @@ function invokeUnauthorizedCanary(tempDir) {
 }
 
 assertLocalInputs();
+const roleDocument = rolePolicyDocument(JSON.parse(fs.readFileSync(executionPolicyPath, "utf8")));
 
 if (checkOnly) {
   console.log(
@@ -266,7 +268,9 @@ try {
   if (![SHARED_ROLE_NAME, ROLE_NAME].includes(previousRoleName)) {
     throw new Error(`Refusing to replace unexpected role ${previousRoleName} on ${FUNCTION_NAME}`);
   }
-  const roleArn = ensureRole();
+  const policyFile = path.join(tempDir, "execution-policy.json");
+  fs.writeFileSync(policyFile, roleDocument, { mode: 0o600 });
+  const roleArn = ensureRole(policyFile);
   roleChanged = before.Role !== roleArn;
   const nextEnvironment = { ...beforeEnvironment, ...EXPECTED_ENVIRONMENT, ...workforce };
   const environmentPath = writeEnvironment(tempDir, "environment.json", nextEnvironment);
