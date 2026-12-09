@@ -150,3 +150,76 @@ test("the adapter must possess the independently issued service credential in it
   assert.equal(rights[0].Action, "ssm:GetParameter");
   assert.equal(rights[0].Resource, "arn:aws:ssm:eu-west-1:787324535455:parameter" + panelCredentialName);
 });
+
+test("store first activation is a generation-pinned non-authorizing request, separate from consent and printing", async t => {
+  const { firstActivation, activationPartition } = require("../dist/storage/panel-activation");
+  const generation = "b7cc135b-3cc3-48db-ae6a-21565deda276";
+  const role = { store_id: { S: pilot.store }, superadmin: { BOOL: true }, pos: { BOOL: false } };
+  const offer = {
+    installationId: pilot.installation,
+    serverId: pilot.server,
+    hostname: pilot.hostname,
+    storeCode: pilot.store,
+    generation,
+    expiresAt: Math.floor(Date.now() / 1000) + 180,
+  };
+  let row,
+    writes = 0,
+    calls = 0;
+  class Command {
+    constructor(input) {
+      this.input = input;
+    }
+  }
+  t.mock.method(storage, "enrollmentStorage", () => ({
+    sdk: { GetItemCommand: Command, TransactWriteItemsCommand: Command },
+    client: {
+      send: async ({ input }) => {
+        if (!input.TransactItems) return { Item: input.TableName === "paneldelivery_users" ? role : row };
+        const [admin, current, intent] = input.TransactItems;
+        assert.equal(admin.ConditionCheck.Key.user_id.S, "store-admin");
+        assert.equal(current.ConditionCheck.ExpressionAttributeValues[":gen"].S, generation);
+        const update = intent.Update;
+        const values = update.ExpressionAttributeValues;
+        assert.equal(update.Key.PartitionKey.S, activationPartition);
+        assert.equal(update.Key.InstallationId.S, pilot.installation);
+        assert.equal(values[":user"].S, "store-admin");
+        row = { ...update.Key, RequestId: values[":id"], RequestedBy: values[":user"], Generation: values[":gen"],
+          StoreCode: values[":store"], ServerId: values[":server"], ComputerName: values[":host"], ExpiresAt: values[":expiry"] };
+        writes++;
+        return {};
+      },
+    },
+  }));
+  const run = async (action, gen) =>
+    firstActivation("enrollments", { offer: async () => offer }, "store-admin", action, gen, async id => {
+      calls++;
+      assert.equal(id, row.RequestId.S);
+      return "pending";
+    });
+  assert.equal(JSON.parse((await run("preview")).body).status, "activation_available");
+  assert.equal(writes, 0);
+  assert.equal((await run("activate", pilot.installation)).statusCode, 409);
+  for (const a of ["connect", "test-print"]) assert.equal((await run(a, generation)).statusCode, 503);
+  assert.equal(JSON.parse((await run("activate", generation)).body).status, "activation_pending");
+  const requestId = row.RequestId.S;
+  assert.equal(JSON.parse((await run("preview")).body).requestId, requestId);
+  assert.equal(calls, 1);
+  assert.equal(JSON.parse((await run("activate", generation)).body).requestId, requestId);
+  assert.equal(writes, 1);
+  role.pos.BOOL = true;
+  assert.equal((await run("activate", generation)).statusCode, 403);
+  role.pos.BOOL = false;
+  offer.hostname = "other";
+  assert.equal((await run("activate", generation)).statusCode, 409);
+  assert.equal(calls, 2);
+});
+test("first activation IAM permits only requests and invocation of the private owner function", () => {
+  const policy = JSON.parse(readFileSync(new URL("../infra/customer-api-execution-policy.json", import.meta.url)));
+  const invoke = policy.Statement.find(s => s.Sid === "InvokeSystemsActivation");
+  assert.equal(invoke.Action, "lambda:InvokeFunction");
+  assert.ok(invoke.Resource.endsWith(":function:label-printer-cloud-panel-activation"));
+  const update = policy.Statement.find(s => s.Sid === "UpdateItemPanelActivationRequest");
+  assert.deepEqual(update.Condition["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"], ["PANEL-ACTIVATION#crats#193624"]);
+  assert.equal(update.Condition.StringEquals["dynamodb:EnclosingOperation"], "TransactWriteItems");
+});

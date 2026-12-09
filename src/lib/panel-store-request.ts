@@ -49,12 +49,13 @@ export async function panelStoreRequest(event: APIGatewayProxyEvent, verify = se
   } catch {
     return { error: panelReply(400, { error: "invalid_request" }) };
   }
+  const needsGeneration = input?.action === "connect" || input?.action === "activate";
   if (
     !input ||
     input.server !== pilot.server ||
-    !["preview", "connect", "test-status", "test-print"].includes(input.action) ||
-    Object.keys(input).sort().join() !== (input.action === "connect" ? "action,generation,server" : "action,server") ||
-    (input.action === "connect" && (typeof input.generation !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.generation)))
+    !["preview", "activate", "connect", "test-status", "test-print"].includes(input.action) ||
+    Object.keys(input).sort().join() !== (needsGeneration ? "action,generation,server" : "action,server") ||
+    (needsGeneration && (typeof input.generation !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.generation)))
   )
     return { error: panelReply(400, { error: "invalid_request" }) };
   const credentials = Object.entries(event.headers ?? {}).filter(([k]) => k.toLowerCase() === "authorization");
