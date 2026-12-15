@@ -1,6 +1,8 @@
-# Connect a KDS from DM Panel
+# Historical KDS pilot and separate commissioning print
 
-## Store operator
+For new installations use [one-click store pairing](panel-unpaired.md). The older service activation below describes the original pilot only. Never repeat a recorded test print.
+
+## Original pilot procedure
 
 1. Sign in to DM Panel and select Crats Aristotelous (193624). Open **Local Servers → KDS 2**. The store SuperAdmin sees the current Label Ninja connection status.
 2. On first activation select **Ενεργοποίηση και σύνδεση** once. If the card reports a pending activation, refresh its status. The same store card can complete the activation once the Systems handoff is available. If the service is already active, select **Σύνδεση Label Ninja** once. The request names the installation offer displayed by the card. The Windows application picks it up in the background. Use **Ανανέωση κατάστασης** until the first sync is reported. The card reports a pending request separately from a connected installation.
