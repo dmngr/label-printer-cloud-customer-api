@@ -11,6 +11,29 @@ export const pilot = {
   hostname: "crats-aristot-kds2",
   installation: "e21d23cf-b9d7-47ad-a8d4-087cc48b71d5",
 };
+// Only this Windows installation reports the 15-character machine name.
+// Never infer a device or store from a hostname prefix.
+export function matchesPilot(d: DeviceRecord, storeSession: boolean) {
+  const host = d.hostName?.toLowerCase();
+  return (
+    d.deviceCode === "installation-" + pilot.installation &&
+    d.installationId === pilot.installation &&
+    d.storeId === pilot.group &&
+    d.storeCode === pilot.store &&
+    (host === pilot.hostname ||
+      (storeSession && host === "crats-aristot-k" && d.deviceName === pilot.hostname + " Label Ninja" && d.appVersion === "1.0.139"))
+  );
+}
+
+function fresh(at: string | null, now: number) {
+  const t = Date.parse(at ?? "");
+  return t >= (now - 300) * 1000 && t <= (now + 5) * 1000;
+}
+
+export function pilotPrinterReady(d: DeviceRecord, now: number) {
+  return fresh(d.lastSeenAtUtc, now) && fresh(d.printersReportedAtUtc, now) && d.appVersion === "1.0.139" && d.printers?.some(p => p.name === "OCBP-401DT");
+}
+
 export const officePath = "/api/v1/me/office-session";
 export interface PanelActor {
   user: string;
@@ -26,6 +49,7 @@ export interface OfficeStore {
   connect(approval: Approval, generation: string): Promise<boolean>;
 }
 interface Actions<A extends PanelActor = Approval> {
+  storeSession?: true;
   device(code: string): Promise<DeviceRecord | null>;
   status(g: PrintTarget, device: DeviceRecord): Promise<{ status: number; body: object }>;
   print(g: PrintTarget, device: DeviceRecord, job: object, expires: number, approval: A): Promise<{ status: number; body: object }>;
@@ -82,24 +106,13 @@ export async function panelDeviceAction<A extends PanelActor>(
   } else if (body) return error(400, "unexpected_body");
   const d = await actions.device("installation-" + pilot.installation);
   if (d) {
-    if (
-      d.deviceCode !== "installation-" + pilot.installation ||
-      d.installationId !== pilot.installation ||
-      d.storeId !== pilot.group ||
-      d.storeCode !== pilot.store ||
-      d.hostName?.toLowerCase() !== pilot.hostname
-    )
-      return error(409, "device_identity_changed");
+    if (!matchesPilot(d, actions.storeSession === true)) return error(409, "device_identity_changed");
     const grant: PrintTarget = { ...pilot, subject: sha256Hex("panel:" + pilot.group + ":" + a.user) };
     if (path === officePath + "/test-status") return actions.status(grant, d);
-    const fresh = (at?: string | null) => {
-      const t = Date.parse(at ?? "");
-      return t >= (now - 300) * 1000 && t <= (now + 5) * 1000;
-    };
     if (path === officePath + "/test-print") {
       const prior = await actions.status(grant, d);
       if (!("status" in prior.body) || prior.body.status !== "unsent") return prior;
-      if (!fresh(d.lastSeenAtUtc) || !fresh(d.printersReportedAtUtc) || d.appVersion !== "1.0.139" || !d.printers?.some(p => p.name === "OCBP-401DT"))
+      if (!pilotPrinterReady(d, now))
         return error(409, "printer_not_ready");
       const until = Math.min(a.expires, now + 120);
       if (until <= now + 3) return error(409, "approval_expiring");
@@ -128,7 +141,7 @@ export async function panelDeviceAction<A extends PanelActor>(
     return {
       status: 200,
       body: {
-        status: fresh(d.lastSeenAtUtc) ? "online" : "registered",
+        status: fresh(d.lastSeenAtUtc, now) ? "online" : "registered",
         store: pilot.store,
         hostname: pilot.hostname,
         appVersion: d.appVersion,
