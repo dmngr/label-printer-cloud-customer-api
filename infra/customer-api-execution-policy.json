@@ -8,7 +8,7 @@
       "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/DMLabelPrinterCloudEnrollments",
       "Condition": {
         "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["UNASSIGNED#*"] },
-        "ForAllValues:StringEquals": { "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt", "SeenAt", "ExternalIp", "LocalIps"] },
+        "ForAllValues:StringEquals": { "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt", "SeenAt", "ExternalIp", "LocalIps", "RestrictedStoreCode"] },
         "Null": { "dynamodb:Attributes": "false", "dynamodb:LeadingKeys": "false" }
       }
     },
@@ -273,7 +273,7 @@
           ]
         },
         "ForAllValues:StringEquals": {
-          "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt", "SeenAt", "ExternalIp", "LocalIps", "DispatchedAt"]
+          "dynamodb:Attributes": ["PartitionKey", "InstallationId", "Generation", "StoreCode", "ServerId", "ComputerName", "ExpiresAt", "SeenAt", "ExternalIp", "LocalIps", "RestrictedStoreCode", "DispatchedAt"]
         },
         "Null": {
           "dynamodb:LeadingKeys": "false",
