@@ -28,7 +28,7 @@ export function enrollmentStorage() {
 function identity(item: Item): EnrollmentConsent {
   return { installationId: item.InstallationId.S!, generation: item.Generation.S!, storeCode: item.StoreCode?.S ?? "", serverId: item.ServerId.S! };
 }
-const offerProjection = "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt,SeenAt,ExternalIp,LocalIps";
+const offerProjection = "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt,SeenAt,ExternalIp,LocalIps,RestrictedStoreCode";
 function verifiedOffer(row: Item): VerifiedInstallation {
   const localIps = row.LocalIps?.L?.map(a => a.S ?? "")
     .filter(ip => isIP(ip))
@@ -37,6 +37,7 @@ function verifiedOffer(row: Item): VerifiedInstallation {
   const seenAt = Number(row.SeenAt?.N);
   return {
     ...identity(row),
+    ...(row.RestrictedStoreCode && { restrictedStoreCode: row.RestrictedStoreCode.S ?? "" }),
     hostname: row.ComputerName.S!,
     expiresAt: Number(row.ExpiresAt.N),
     ...(externalIp && isIP(externalIp) && { externalIp }),
@@ -80,7 +81,8 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     const row = await this.get("UNASSIGNED#" + group, id, offerProjection);
     return row && verifiedOffer(row);
   }
-  async confirmManaged(group: string, offer: VerifiedInstallation) {
+  async confirmManaged(group: string, offer: VerifiedInstallation, store: string) {
+    if (offer.storeCode && offer.storeCode !== store) return false;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const sdk = require("@aws-sdk/client-lambda") as {
       LambdaClient: new (options: object) => { send(command: unknown): Promise<{ FunctionError?: string; Payload?: Uint8Array }> };
@@ -94,7 +96,7 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
           JSON.stringify({
             operation: offer.storeCode ? "confirm-managed-store" : "confirm-managed-chain",
             group,
-            ...(offer.storeCode && { store: offer.storeCode }),
+            store,
             installationId: offer.installationId,
             generation: offer.generation,
           }),

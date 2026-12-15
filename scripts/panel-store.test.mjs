@@ -318,6 +318,16 @@ test("the list exposes network addresses only for fresh unpaired devices in the 
   );
   assert.equal(readOnly.statusCode, 403);
   assert.ok(!lookedUp.includes("installation-other") && !lookedUp.includes("installation-expired"));
+  const [owned] = await directory.chainOffers("crats");
+  for (const restrictedStoreCode of ["193624", "303985", ""]) {
+    directory.chainOffers = async () => [{ ...owned, restrictedStoreCode }];
+    const response = await panelOrphans(req, "test", directory, device);
+    const entry = JSON.parse(response.body).items.find(o => o.hostname === "owned");
+    if (restrictedStoreCode === req.store) {
+      assert.equal(entry.unassigned, false);
+      assert.equal(entry.canPair, true);
+    } else assert.equal(entry, undefined);
+  }
 });
 
 for (const chain of [false, true]) {
@@ -376,7 +386,11 @@ for (const chain of [false, true]) {
       offer: async () => (chain ? undefined : offer),
       chainOffers: async () => (chain ? [offer] : []),
       chainOffer: async () => (chain ? offer : undefined),
-      confirmManaged: async () => verified,
+      confirmManaged: async (g, selected, sessionStore) => {
+        assert.equal(g, group);
+        assert.equal(selected.installationId, id);
+        return verified && sessionStore === store;
+      },
       pendingForStore: async () => new Set(),
       pendingForInstallation: async (_group, code, target) => code === store && target === id && transactions.length === 1,
     };
@@ -398,6 +412,7 @@ for (const chain of [false, true]) {
     assert.equal((await call(pair)).statusCode, 403);
     role.pos.BOOL = false;
     role.store_id.S = "555555";
+    assert.deepEqual(JSON.parse((await call(list)).body).items, []);
     assert.equal((await call(pair)).statusCode, 409);
     role.store_id.S = store;
     verified = false;
