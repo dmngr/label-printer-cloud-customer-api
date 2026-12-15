@@ -80,7 +80,7 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
     const row = await this.get("UNASSIGNED#" + group, id, offerProjection);
     return row && verifiedOffer(row);
   }
-  async confirmChain(group: string, offer: VerifiedInstallation) {
+  async confirmManaged(group: string, offer: VerifiedInstallation) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const sdk = require("@aws-sdk/client-lambda") as {
       LambdaClient: new (options: object) => { send(command: unknown): Promise<{ FunctionError?: string; Payload?: Uint8Array }> };
@@ -91,12 +91,22 @@ export class InstallationEnrollments implements EnrollmentRepository, Technician
         FunctionName: "label-printer-cloud-private-installation-verifier",
         InvocationType: "RequestResponse",
         Payload: Buffer.from(
-          JSON.stringify({ operation: "confirm-managed-chain", group, installationId: offer.installationId, generation: offer.generation }),
+          JSON.stringify({
+            operation: offer.storeCode ? "confirm-managed-store" : "confirm-managed-chain",
+            group,
+            ...(offer.storeCode && { store: offer.storeCode }),
+            installationId: offer.installationId,
+            generation: offer.generation,
+          }),
         ),
       }),
     );
     if (result.FunctionError || !result.Payload) throw new Error("managed_verifier_unavailable");
     return JSON.parse(Buffer.from(result.Payload).toString()).confirmed === true;
+  }
+  async pendingForInstallation(group: string, store: string, id: string, now: number) {
+    const row = await this.get("CONSENT#" + group, id, "StoreCode,ExpiresAt,DispatchedAt");
+    return row?.StoreCode?.S === store && (!!row.DispatchedAt?.N || Number(row.ExpiresAt?.N) > now);
   }
   async pendingForStore(group: string, store: string, now: number): Promise<Set<string>> {
     const rows = await this.list("CONSENT#" + group, "InstallationId,StoreCode,ExpiresAt,DispatchedAt");

@@ -254,12 +254,7 @@ test("the list exposes network addresses only for fresh unpaired devices in the 
   const { panelOrphans } = require("../dist/lib/panel-orphans");
   const activation = require("../dist/storage/panel-activation");
   t.mock.method(activation, "panelStoreAdmin", async (_group, store, user) => store === "193624" && user === "operator");
-  t.mock.method(require("../dist/lib/panel-service-credential"), "panelGrantReference", async () => "f".repeat(64));
-  t.mock.method(require("../dist/storage/panel-store"), "panelDelegation", async () => ({
-    scopes: ["inventory:unpaired"],
-    revision: 1,
-    until: 2000000000,
-  }));
+  t.mock.method(require("../dist/lib/panel-service-credential"), "panelGrantReference", async () => assert.fail("unexpected grant lookup"));
   const now = Math.floor(Date.now() / 1000);
   const a = {
     installationId: pilot.installation,
@@ -291,7 +286,7 @@ test("the list exposes network addresses only for fresh unpaired devices in the 
       return ["owned", "transferred"].map(id => ({ ...a, storeCode: "", installationId: id, serverId: "label-ninja:" + id, hostname: id }));
     },
     chainOffer: async () => undefined,
-    confirmChain: async (_group, offer) => offer.installationId === "owned",
+    confirmManaged: async (_group, offer) => offer.storeCode === "193624" || offer.installationId === "owned",
     offers: async group => {
       assert.equal(group, "crats");
       return records;
@@ -313,9 +308,129 @@ test("the list exposes network addresses only for fresh unpaired devices in the 
   );
   assert.deepEqual(
     items.map(i => i.canPair),
-    [false, false, false],
+    [true, false, true],
   );
-  const readOnly = await panelOrphans({ ...req, action: "orphan-pair", installationId: "b", generation: "g" }, "test", directory, device);
+  const readOnly = await panelOrphans(
+    { ...req, user: "guest", action: "orphan-pair", installationId: "b", generation: "g" },
+    "test",
+    directory,
+    device,
+  );
   assert.equal(readOnly.statusCode, 403);
   assert.ok(!lookedUp.includes("installation-other") && !lookedUp.includes("installation-expired"));
 });
+
+for (const chain of [false, true]) {
+  test("verified store session pairs once without a Systems grant: " + (chain ? "confirmed chain" : "managed KDS"), async t => {
+    const { panelOrphans } = require("../dist/lib/panel-orphans");
+    const id = "39b92241-1814-49e1-9536-f88b71ba18c5",
+      group = "another-chain",
+      store = "654321";
+    const now = Math.floor(Date.now() / 1000);
+    const offer = {
+      installationId: id,
+      generation: "9232532a-598d-4444-8526-61665901eeee",
+      hostname: "workstation",
+      storeCode: chain ? "" : store,
+      serverId: chain ? "label-ninja:" + id : "another-kds",
+      expiresAt: now + 75,
+    };
+    const role = { store_id: { S: store }, superadmin: { BOOL: true }, pos: { BOOL: false } };
+    const transactions = [];
+    let conflict = false,
+      verified = true,
+      current;
+    class Command {
+      constructor(input) {
+        this.input = input;
+      }
+    }
+    t.mock.method(storage, "enrollmentStorage", () => ({
+      sdk: { GetItemCommand: Command, TransactWriteItemsCommand: Command },
+      client: {
+        send: async ({ input }) => {
+          if (input.TransactItems) {
+            const tx = input.TransactItems;
+            if (transactions.length) {
+              const reasons = tx.map(() => ({ Code: "None" }));
+              reasons[reasons.length - 1].Code = "ConditionalCheckFailed";
+              if (conflict) reasons[0].Code = "ConditionalCheckFailed";
+              throw Object.assign(new Error(), { name: "TransactionCanceledException", CancellationReasons: reasons });
+            }
+            transactions.push(tx);
+            return {};
+          }
+          if (input.TableName === "paneldelivery_users") {
+            assert.equal(input.Key.group.S, group);
+            assert.equal(input.ConsistentRead, true);
+            return { Item: role };
+          }
+          assert.equal(input.TableName, "enrollments");
+          assert.equal(input.Key.PartitionKey.S, "CONSENT#" + group);
+          return { Item: transactions[0].at(-1).Put.Item };
+        },
+      },
+    }));
+    const directory = {
+      offers: async () => (chain ? [] : [offer]),
+      offer: async () => (chain ? undefined : offer),
+      chainOffers: async () => (chain ? [offer] : []),
+      chainOffer: async () => (chain ? offer : undefined),
+      confirmManaged: async () => verified,
+      pendingForStore: async () => new Set(),
+      pendingForInstallation: async (_group, code, target) => code === store && target === id && transactions.length === 1,
+    };
+    const call = async body => {
+      const event = request();
+      event.requestContext.authorizer.group = group;
+      event.requestContext.authorizer.store_id = role.store_id.S;
+      event.body = JSON.stringify(body);
+      const req = await panelStoreRequest(event, async () => "store-admin");
+      return req.error ?? panelOrphans(req, "enrollments", directory, async () => current);
+    };
+    const list = { action: "orphan-list" };
+    const row = JSON.parse((await call(list)).body).items[0];
+    assert.equal(row.canPair, true);
+    const pair = { action: "orphan-pair", installationId: id, generation: row.generation };
+    assert.notEqual(row.generation, offer.generation);
+    assert.equal((await call({ ...pair, store })).statusCode, 400);
+    role.pos.BOOL = true;
+    assert.equal((await call(pair)).statusCode, 403);
+    role.pos.BOOL = false;
+    role.store_id.S = "555555";
+    assert.equal((await call(pair)).statusCode, 409);
+    role.store_id.S = store;
+    verified = false;
+    assert.equal((await call(pair)).statusCode, 409);
+    verified = true;
+    assert.equal((await call({ ...pair, generation: offer.generation })).statusCode, 409);
+    assert.equal(transactions.length, 0);
+    assert.equal(JSON.parse((await call(pair)).body).status, "requested");
+    assert.equal(JSON.parse((await call(pair)).body).status, "requested");
+    conflict = true;
+    assert.equal((await call(pair)).statusCode, 409);
+    assert.equal(transactions.length, 1);
+    const tx = transactions[0],
+      saved = tx.at(-1).Put.Item;
+    assert.equal(tx.length, chain ? 4 : 3);
+    assert.equal(tx[0].ConditionCheck.TableName, "paneldelivery_users");
+    assert.equal(tx[0].ConditionCheck.Key.group.S, group);
+    assert.equal(tx[0].ConditionCheck.ExpressionAttributeValues[":store"].S, store);
+    assert.equal(saved.StoreCode.S, store);
+    assert.equal(saved.PanelUserId.S, "store-admin");
+    assert.equal(saved.Generation.S, offer.generation);
+    assert.equal(saved.AuthorityKind.S, chain ? "panel-session-chain-v1" : "panel-session-kds-v1");
+    assert.equal(Number(saved.ExpiresAt.N), offer.expiresAt);
+    assert.equal(saved.IntegrationHash, undefined);
+    assert.equal(saved.CommissionScope, undefined);
+    assert.match(tx.at(-1).Put.ConditionExpression, /attribute_not_exists\(DispatchedAt\)/);
+    const status = { action: "orphan-status", installationId: id };
+    assert.equal(JSON.parse((await call(status)).body).status, "waiting");
+    current = { deviceCode: "installation-" + id, installationId: id, storeId: group, storeCode: store };
+    assert.equal(JSON.parse((await call(status)).body).status, "waiting");
+    current.lastSeenAtUtc = new Date().toISOString();
+    assert.equal(JSON.parse((await call(status)).body).status, "connected");
+    role.store_id.S = "555555";
+    assert.equal(JSON.parse((await call(status)).body).status, "expired");
+  });
+}

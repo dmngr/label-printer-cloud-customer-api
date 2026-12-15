@@ -20,7 +20,7 @@ export async function handlePanelStore(event: APIGatewayProxyEvent) {
     const options = loadOptions();
     const directory = new InstallationEnrollments(table, options.customerTokensTableName);
     const store = new DynamoCustomerApiStore(options);
-    if (req.action.startsWith("orphan-")) return await panelOrphans(req, table, directory, code => store.getDevice(code));
+    if (req.action.startsWith("orphan-")) return await panelOrphans(req, table, directory, code => store.getDevice(code, true));
     const db = new PanelStoreDirectory(table, directory);
     const authorize = async () => {
       const hash = await panelGrantReference();

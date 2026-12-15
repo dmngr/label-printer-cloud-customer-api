@@ -184,9 +184,6 @@
       "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/paneldelivery_users",
       "Condition": {
         "ForAllValues:StringEquals": {
-          "dynamodb:LeadingKeys": [
-            "crats"
-          ],
           "dynamodb:Attributes": [
             "group",
             "user_id",
@@ -208,9 +205,6 @@
       "Resource": "arn:aws:dynamodb:eu-west-1:787324535455:table/paneldelivery_users",
       "Condition": {
         "ForAllValues:StringEquals": {
-          "dynamodb:LeadingKeys": [
-            "crats"
-          ],
           "dynamodb:Attributes": [
             "group",
             "user_id",

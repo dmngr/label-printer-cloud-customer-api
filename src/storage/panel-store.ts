@@ -114,15 +114,19 @@ export class PanelStoreDirectory {
           },
         },
       },
-      {
-        ConditionCheck: {
-          TableName: "paneldelivery_users",
-          Key: { group: str(this.target.group), user_id: str(a.user) },
-          ConditionExpression: "store_id=:store AND superadmin=:yes AND (attribute_not_exists(pos) OR pos=:no)",
-          ExpressionAttributeValues: { ":store": str(this.target.store), ":yes": { BOOL: true }, ":no": { BOOL: false } },
-        },
-      },
+      this.roleCondition(a.user),
     ];
+  }
+
+  private roleCondition(user: string) {
+    return {
+      ConditionCheck: {
+        TableName: "paneldelivery_users",
+        Key: { group: str(this.target.group), user_id: str(user) },
+        ConditionExpression: "store_id=:store AND superadmin=:yes AND (attribute_not_exists(pos) OR pos=:no)",
+        ExpressionAttributeValues: { ":store": str(this.target.store), ":yes": { BOOL: true }, ":no": { BOOL: false } },
+      },
+    };
   }
 
   async requested(a: PanelSession, generation: string) {
@@ -151,20 +155,44 @@ export class PanelStoreDirectory {
   }
 
   async connect(a: PanelSession, generation: string) {
-    const { sdk, client } = enrollmentStorage();
     const now = Math.floor(Date.now() / 1000);
     const chain = this.authorityKind === "panel-chain-v1";
     if (
       (a.scope !== (chain ? "commission:unassigned:" : "commission:kds:") + this.target.installation &&
         !(chain && a.scope === "commission:unassigned")) ||
+      !a.grantHash ||
+      !Number.isSafeInteger(a.revision) ||
       a.expires <= now
     )
       return false;
+    return this.commit(a, generation, chain, a);
+  }
+
+  // Called only for a server-verified Panel session. No service grant is issued
+  // or borrowed, and this authority cannot be used for a print.
+  async connectFromSession(user: string, generation: string, offerExpiry: number) {
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      typeof user !== "string" ||
+      !user ||
+      user.length > 128 ||
+      !Number.isSafeInteger(offerExpiry) ||
+      offerExpiry <= now + 5 ||
+      this.authorityKind === "panel-store-v1"
+    )
+      return false;
+    return this.commit({ user, expires: Math.min(now + 120, offerExpiry) }, generation, this.authorityKind === "panel-chain-v1");
+  }
+
+  private async commit(a: PanelActor, generation: string, chain: boolean, delegated?: PanelSession) {
+    const { sdk, client } = enrollmentStorage();
+    const now = Math.floor(Date.now() / 1000);
+    const kind = delegated ? this.authorityKind : chain ? "panel-session-chain-v1" : "panel-session-kds-v1";
     try {
       await client.send(
         new sdk.TransactWriteItemsCommand({
           TransactItems: [
-            ...this.conditions(a),
+            ...(delegated ? this.conditions(delegated) : [this.roleCondition(a.user)]),
             ...(chain
               ? [
                   {
@@ -198,12 +226,14 @@ export class PanelStoreDirectory {
                 TableName: this.table,
                 Item: {
                   ...this.key("CONSENT"),
-                  AuthorityKind: str(this.authorityKind),
-                  ...(chain && { CommissionScope: str(a.scope) }),
+                  AuthorityKind: str(kind),
+                  ...(delegated && {
+                    ...(chain && { CommissionScope: str(delegated.scope) }),
+                    IntegrationHash: str(delegated.grantHash),
+                    GrantRevision: num(delegated.revision),
+                  }),
                   Generation: str(generation),
                   PanelUserId: str(a.user),
-                  IntegrationHash: str(a.grantHash),
-                  GrantRevision: num(a.revision),
                   StoreCode: str(this.target.store),
                   ServerId: str(this.target.server),
                   RequestedAt: num(now),
@@ -211,9 +241,9 @@ export class PanelStoreDirectory {
                 },
                 ConditionExpression:
                   "attribute_not_exists(PartitionKey) OR (attribute_not_exists(DispatchedAt) AND " +
-                  (chain ? "ExpiresAt<=:now" : "(Generation<>:gen OR ExpiresAt<=:now)") +
+                  (chain || !delegated ? "ExpiresAt<=:now" : "(Generation<>:gen OR ExpiresAt<=:now)") +
                   ")",
-                ExpressionAttributeValues: { ...(!chain && { ":gen": str(generation) }), ":now": num(now) },
+                ExpressionAttributeValues: { ...(delegated && !chain && { ":gen": str(generation) }), ":now": num(now) },
               },
             },
           ],
@@ -228,8 +258,33 @@ export class PanelStoreDirectory {
         !cause.CancellationReasons.every(r => !r.Code || ["ConditionalCheckFailed", "None"].includes(r.Code))
       )
         throw e;
-      const live = await this.authorize(a.user, a.grantHash, false, Math.floor(Date.now() / 1000));
-      return !!live && live.revision === a.revision && this.requested(live, generation);
+      if (!delegated) {
+        // Never report a replay when a role, ownership or freshness check failed.
+        if (
+          cause.CancellationReasons.at(-1)?.Code !== "ConditionalCheckFailed" ||
+          cause.CancellationReasons.slice(0, -1).some(r => r.Code && r.Code !== "None")
+        )
+          return false;
+        // A race may be reported as a replay only for this exact submission.
+        const { Item } = await client.send(
+          new sdk.GetItemCommand({
+            TableName: this.table,
+            Key: this.key("CONSENT"),
+            ConsistentRead: true,
+            ProjectionExpression: "Generation,AuthorityKind,StoreCode,ServerId,PanelUserId,ExpiresAt,DispatchedAt",
+          }),
+        );
+        return (
+          Item?.Generation?.S === generation &&
+          Item.AuthorityKind?.S === kind &&
+          Item.StoreCode?.S === this.target.store &&
+          Item.ServerId?.S === this.target.server &&
+          Item.PanelUserId?.S === a.user &&
+          (!!Item.DispatchedAt?.N || Number(Item.ExpiresAt?.N) > Date.now() / 1000)
+        );
+      }
+      const live = await this.authorize(a.user, delegated.grantHash, false, Math.floor(Date.now() / 1000));
+      return !!live && live.revision === delegated.revision && this.requested(live, generation);
     }
   }
 }
