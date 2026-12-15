@@ -48,6 +48,7 @@ export async function panelOrphans(req: Session, table: string, directory: Insta
   const offers = storeCandidates(registered, store, now);
   const bound = new Set(registered.filter(o => o.expiresAt > now).map(o => o.installationId));
   for (const o of chain) {
+    if (o.restrictedStoreCode !== undefined && o.restrictedStoreCode !== store) continue;
     if (!o.storeCode && o.serverId === "label-ninja:" + o.installationId && o.expiresAt > now + 5 && !bound.has(o.installationId)) offers.push(o);
   }
   if (list) {
@@ -56,7 +57,7 @@ export async function panelOrphans(req: Session, table: string, directory: Insta
     for (let offset = 0; offset < offers.length; offset += 10) {
       const page = offers.slice(offset, offset + 10);
       const eligible = await Promise.all(
-        page.map(async o => !(await device("installation-" + o.installationId)) && (await directory.confirmManaged(group, o))),
+        page.map(async o => !(await device("installation-" + o.installationId)) && (await directory.confirmManaged(group, o, store))),
       );
       for (const [index, o] of page.entries()) {
         if (!eligible[index] || o.expiresAt <= Math.floor(Date.now() / 1000) + 5) continue;
@@ -71,7 +72,7 @@ export async function panelOrphans(req: Session, table: string, directory: Insta
           localIps,
           seenAt,
           expiresAt,
-          unassigned: !o.storeCode,
+          unassigned: !o.storeCode && o.restrictedStoreCode === undefined,
           canPair: !pending,
           status: pending ? "requested" : "available",
         });
@@ -84,7 +85,7 @@ export async function panelOrphans(req: Session, table: string, directory: Insta
   if (!offer) return changed();
   const current = await device("installation-" + offer.installationId);
   if (current) return matches(current, offer.installationId) ? panelReply(200, { status: synced(current) ? "connected" : "requested" }) : changed();
-  if (!(await directory.confirmManaged(group, offer))) return changed();
+  if (!(await directory.confirmManaged(group, offer, store))) return changed();
   const target: PanelTarget = { group, store, installation: offer.installationId, server: offer.serverId, hostname: offer.hostname };
   const db = new PanelStoreDirectory(table, directory, target, offer.storeCode ? "panel-inventory-v1" : "panel-chain-v1");
   if (!(await db.connectFromSession(user, offer.generation, offer.expiresAt))) return changed();

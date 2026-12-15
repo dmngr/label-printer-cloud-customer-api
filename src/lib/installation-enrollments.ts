@@ -5,6 +5,7 @@ export interface VerifiedInstallation {
   installationId: string;
   generation: string;
   storeCode: string;
+  restrictedStoreCode?: string;
   serverId: string;
   hostname: string;
   expiresAt: number;
