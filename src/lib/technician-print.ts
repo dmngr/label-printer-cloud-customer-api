@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { preparePilotTemplate } from "./pilot-template";
 import type { TechnicianGrant } from "./technician-enrollment";
 import type { DeviceRecord } from "../types";
 import { parseSharedPrintRequest, PrintRequestError, templateFingerprint } from "./shared-print-request";
@@ -34,7 +35,7 @@ export class CommissioningPrint {
     d: DeviceRecord,
     value: unknown,
     expires: number,
-    conditions: () => object[],
+    conditions: (prepare?: boolean) => object[],
     source: "technician" | "panel-office" | "panel-store" = "technician",
   ) {
     if (
@@ -51,7 +52,10 @@ export class CommissioningPrint {
       if (!Number.isFinite(deadline) || deadline <= Date.now() || deadline > Math.min(expires * 1000, Date.now() + 300000))
         return fail(409, "invalid_print_deadline");
       if (!d.printers?.some(p => p.name === job.printerName)) return fail(409, "printer_not_reported");
-      const template = await this.db.findTemplateByCode(d.deviceCode, job.templateCode);
+      let template = await this.db.findTemplateByCode(d.deviceCode, job.templateCode);
+      if (!template && source === "panel-store") {
+        template = await preparePilotTemplate(this.db, this.prints, g, d, job, deadline, () => conditions(true));
+      }
       if (
         !template?.isActive ||
         template.width !== 55 ||

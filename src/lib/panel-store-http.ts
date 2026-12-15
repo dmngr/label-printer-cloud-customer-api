@@ -43,9 +43,10 @@ export async function handlePanelStore(event: APIGatewayProxyEvent) {
       actor,
       db,
       {
-        device: code => store.getDevice(code),
+        storeSession: true,
+        device: code => store.getDevice(code, true),
         status: (g, d) => print.status(g, d),
-        print: (g, d, job, expires, a) => print.submit(g, d, job, expires, () => db.conditions(a), "panel-store"),
+        print: (g, d, job, expires, a) => print.submit(g, d, job, expires, prepare => db.conditions(a, prepare), "panel-store"),
       },
       now,
     );

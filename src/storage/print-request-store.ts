@@ -52,6 +52,37 @@ export class PrintRequestStore {
     }
     return receipt;
   }
+  // Separate subkey of the same request. A lost response or two concurrent clicks
+  // must not enqueue two template updates, nor consume the actual print receipt.
+  async prepareTemplateOnce(group: string, job: SharedPrintRequest, enqueue: (marker: (id: number) => object) => Promise<void>) {
+    const { sdk, client } = aws();
+    const TableName = this.options.countersTableName;
+    const CounterName = { S: this.receiptKey(group, job.printRequestId) + ":template" };
+    const accepted = async () => {
+      const { Item } = await client.send(new sdk.GetItemCommand({ TableName, Key: { CounterName }, ConsistentRead: true }));
+      if (!Item) return false;
+      if (Item.TargetDevice?.S !== job.deviceCode || Item.Fingerprint?.S !== job.templateFingerprint ||
+          Item.TemplateCode?.S !== job.templateCode || !Number.isSafeInteger(Number(Item.CommandId?.N)) || Number(Item.CommandId?.N) < 1)
+        throw new PrintRequestError(409, "commissioning_template_conflict");
+      return true;
+    };
+    if (await accepted()) return;
+    try {
+      await enqueue(id => ({
+        Put: {
+          TableName,
+          Item: {
+            CounterName, TargetDevice: { S: job.deviceCode }, Fingerprint: { S: job.templateFingerprint },
+            TemplateCode: { S: job.templateCode }, CommandId: { N: String(id) },
+          },
+          ConditionExpression: "attribute_not_exists(CounterName)",
+        },
+      }));
+    } catch (error) {
+      if (!(await accepted())) throw error;
+    }
+  }
+
   async submit(
     device: DeviceRecord,
     request: SharedPrintRequest,

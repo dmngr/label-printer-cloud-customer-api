@@ -92,14 +92,15 @@ export class PanelStoreDirectory {
     return { user, expires: Math.min(grant.until, now + 120), grantHash, revision: grant.revision, scope };
   }
 
-  conditions(a: PanelSession) {
+  conditions(a: PanelSession, prepare = false) {
     return [
       {
         ConditionCheck: {
           TableName: grantsTable,
           Key: { TokenHash: str(a.grantHash) },
           ConditionExpression:
-            "Enabled=:yes AND SystemId=:sys AND #grp=:g AND StoreCodes=:stores AND contains(Scopes,:scope) AND Revision=:rev AND ExpiresAtUtc>:now",
+            "Enabled=:yes AND SystemId=:sys AND #grp=:g AND StoreCodes=:stores AND contains(Scopes,:scope) AND Revision=:rev AND ExpiresAtUtc>:now" +
+            (prepare ? " AND contains(Scopes,:kds)" : ""),
           ExpressionAttributeNames: { "#grp": "Group" },
           ExpressionAttributeValues: {
             ":yes": { BOOL: true },
@@ -107,6 +108,7 @@ export class PanelStoreDirectory {
             ":g": str(this.target.group),
             ":stores": { L: [str(this.target.store)] },
             ":scope": str(a.scope),
+            ...(prepare && { ":kds": str("commission:kds:" + this.target.installation) }),
             ":rev": num(a.revision),
             ":now": str(new Date().toISOString().slice(0, 19) + "Z"),
           },

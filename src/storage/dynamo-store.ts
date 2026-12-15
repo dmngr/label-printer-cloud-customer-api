@@ -325,11 +325,12 @@ export class DynamoCustomerApiStore {
    * the device row is missing entirely. Includes the `Group` attribute via
    * `ProjectionExpression "#g"` (reserved word).
    */
-  async getDevice(deviceCode: string): Promise<DeviceRecord | null> {
+  async getDevice(deviceCode: string, consistent = false): Promise<DeviceRecord | null> {
     const response = await dynamoClient.send(
       new GetItemCommand({
         TableName: this.options.devicesTableName,
         Key: { DeviceCode: s(deviceCode) },
+        ...(consistent && { ConsistentRead: true }),
         // Project the key plus the surfaced response fields. `#g` aliases the
         // reserved word `Group`. Including DeviceCode (the partition key) on
         // the projection ensures we get a non-empty Item back even if the
@@ -573,7 +574,7 @@ export class DynamoCustomerApiStore {
     requestedBy: string;
     requestedAtUtc: string;
     requestedAtEpochSeconds: number;
-  }): Promise<void> {
+  }, commitGuards?: () => object[]): Promise<void> {
     const item: Record<string, AttributeValue> = {
       Id: n(input.id),
       DeviceCode: s(input.deviceCode),
@@ -595,6 +596,7 @@ export class DynamoCustomerApiStore {
     await dynamoClient.send(new sdk.TransactWriteItemsCommand({ TransactItems: [
       { Put: { TableName: this.options.deviceCommandsTableName, Item: prepared.command, ConditionExpression: "attribute_not_exists(Id)" } },
       ...prepared.extra,
+      ...(commitGuards?.() ?? []),
     ] }));
   }
 
