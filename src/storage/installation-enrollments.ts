@@ -28,7 +28,7 @@ export function enrollmentStorage() {
 function identity(item: Item): EnrollmentConsent {
   return { installationId: item.InstallationId.S!, generation: item.Generation.S!, storeCode: item.StoreCode?.S ?? "", serverId: item.ServerId.S! };
 }
-const offerProjection = "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt,SeenAt,ExternalIp,LocalIps,RestrictedStoreCode";
+export const offerProjection = "InstallationId,Generation,StoreCode,ServerId,ComputerName,ExpiresAt,SeenAt,ExternalIp,LocalIps,RestrictedStoreCode";
 function verifiedOffer(row: Item): VerifiedInstallation {
   const localIps = row.LocalIps?.L?.map(a => a.S ?? "")
     .filter(ip => isIP(ip))

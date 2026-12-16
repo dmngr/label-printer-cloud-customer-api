@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { createRequire } from "node:module";
 
 const read = file => JSON.parse(fs.readFileSync(new URL(file, import.meta.url)));
 test("browser can only record consents in the dedicated table as part of a transaction", () => {
@@ -59,4 +60,19 @@ test("browser can only record consents in the dedicated table as part of a trans
     table.KeySchema.map(key => key.AttributeName),
     ["PartitionKey", "InstallationId"],
   );
+});
+
+test("offer reads allow the storage projection and no additional identity fields", () => {
+  const { offerProjection } = createRequire(import.meta.url)("../dist/storage/installation-enrollments");
+  const fields = offerProjection.split(",").map(field => field.trim());
+  assert.ok(fields.includes("RestrictedStoreCode"));
+  const statements = read("../infra/customer-api-execution-policy.json").Statement;
+  for (const [sid, extras] of [["ReadManagedChainOffer", []], ["ListEnrollmentState", ["DispatchedAt"]]]) {
+    const statement = statements.find(s => s.Sid === sid);
+    const allowed = statement.Condition["ForAllValues:StringEquals"]["dynamodb:Attributes"];
+    assert.deepEqual([...allowed].sort(), ["PartitionKey", ...fields, ...extras].sort(), sid);
+    for (const field of ["SourceKey", "NodeId", "HardwareUuid", "PublicKey", "ManagedKeyId"]) {
+      assert.ok(!allowed.includes(field), field);
+    }
+  }
 });
